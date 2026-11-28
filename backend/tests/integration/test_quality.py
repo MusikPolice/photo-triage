@@ -1,8 +1,11 @@
 """The `quality` stage over the tier-1 fixtures, with the fake embedder (plan §6.8):
-every item scored once, after CLIP, and scored again only when it's due."""
+every item scored once, after CLIP, and scored again only when it's due. The junk
+columns come from the fake embedder's text vectors."""
 
+import dataclasses
 from pathlib import Path
 
+import numpy as np
 import pytest
 import sqlalchemy as sa
 from httpx import AsyncClient
@@ -10,13 +13,15 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 from test_embeddings import START, SUPPORTED, Pipeline
 
-from photo_triage.db.models import Item, JobStatus, MediaType, Quality
+from photo_triage.db.models import Embedding, Item, JobStatus, MediaType, Quality
 from photo_triage.files import ExifTool
 from photo_triage.ml import FakeClip
+from photo_triage.pipeline.embed import from_blob
+from photo_triage.pipeline.junk import JunkDetector
 from photo_triage.settings import Settings
 from photo_triage.worker.__main__ import main
 from photo_triage.worker.queue import Stage
-from photo_triage.worker.stages import ItemStage, item_stages
+from photo_triage.worker.stages import item_stages
 
 
 @pytest.fixture
@@ -48,7 +53,9 @@ def test_worker_once_scores_every_supported_item_once(
     for row in rows:
         for value in (row.blur, row.exposure, row.resolution, row.mean_brightness):
             assert 0.0 <= value <= 1.0
-        assert (row.aesthetic, row.junk_label, row.junk_score) == (None, None, None)
+        assert row.aesthetic is None
+        # FakeClip() embeds under the name "fake", not CLIP_MODEL's.
+        assert (row.junk_label, row.junk_score) == (None, None)
 
 
 def test_each_item_is_scored_after_its_clip_job(pipeline: Pipeline, library: Path) -> None:
@@ -92,7 +99,7 @@ def test_bumping_its_version_scores_every_item_again(pipeline: Pipeline, library
     pipeline.run()
     pipeline.later()
     stage = item_stages(pipeline.settings)[Stage.QUALITY]
-    bumped = ItemStage(code_version=stage.code_version + 1, upstream=stage.upstream)
+    bumped = dataclasses.replace(stage, code_version=stage.code_version + 1)
 
     pipeline.configure(pipeline.settings, quality=bumped)
     assert pipeline.worker.reconcile() == {
@@ -137,3 +144,71 @@ async def test_the_activity_page_counts_the_quality_stage(
     rows = {row["stage"]: row for row in response.json()["stages"]}
     assert rows["quality"]["kind"] == "item"
     assert (rows["quality"]["done"], rows["quality"]["total"]) == (SUPPORTED, SUPPORTED)
+
+
+def _junk_pipeline(pipeline: Pipeline) -> FakeClip:
+    """The fake embedder under `CLIP_MODEL`'s name, as under `WORKER_FAKE_CLIP`, so
+    its embeddings are judged."""
+    clip = FakeClip(pipeline.settings.clip_model)
+    pipeline.configure(pipeline.settings, clip)
+    return clip
+
+
+def _vectors(pipeline: Pipeline) -> dict[int, np.ndarray]:
+    with pipeline.sessions() as session:
+        return {e.item_id: from_blob(e.vector) for e in session.scalars(sa.select(Embedding))}
+
+
+def test_each_item_gets_the_likeliest_junk_kind_of_its_embedding(
+    pipeline: Pipeline, library: Path
+) -> None:
+    detector = JunkDetector.embed(_junk_pipeline(pipeline))
+    pipeline.run()
+
+    vectors, items = _vectors(pipeline), pipeline.items()
+    rows = _quality(pipeline)
+    assert len(rows) == SUPPORTED
+    videos = {i.path for i in items.values() if i.media_type == MediaType.VIDEO}
+    assert videos and videos <= set(rows)
+    for path, row in rows.items():
+        # A video's embedding is the mean of its frames' (test_embeddings).
+        expected = detector.detect(vectors[items[path].id])
+        assert (row.junk_label, row.junk_score) == (expected.label, expected.score)
+        assert row.junk_score is not None and 0.0 < row.junk_score < 1.0
+
+
+def test_an_embedding_from_another_model_gets_no_junk_score(
+    pipeline: Pipeline, library: Path
+) -> None:
+    _junk_pipeline(pipeline)
+    pipeline.run()
+    with pipeline.sessions.begin() as session:
+        session.execute(sa.update(Embedding).values(model="ViT-B-16"))
+    pipeline.later()
+    stage = item_stages(pipeline.settings)[Stage.QUALITY]
+    bumped = dataclasses.replace(stage, code_version=stage.code_version + 1)
+    pipeline.configure(pipeline.settings, FakeClip(pipeline.settings.clip_model), quality=bumped)
+    pipeline.worker.reconcile()
+    pipeline.worker.drain()
+
+    assert all(row.junk_label is None for row in _quality(pipeline).values())
+
+
+def test_under_worker_fake_clip_each_item_gets_a_deterministic_junk_score(
+    migrated: Engine, settings: Settings, library: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("PHOTO_DIR", "TRASH_DIR", "DATA_DIR", "MODELS_DIR"):
+        monkeypatch.setenv(name, str(getattr(settings, name.lower())))
+    monkeypatch.setenv("WORKER_FAKE_CLIP", "true")
+
+    assert main(["scan"]) == 0
+    assert main(["--once"]) == 0
+
+    detector = JunkDetector.embed(FakeClip(settings.clip_model))
+    with Session(migrated) as session:
+        vectors = {e.item_id: from_blob(e.vector) for e in session.scalars(sa.select(Embedding))}
+        rows = list(session.scalars(sa.select(Quality)))
+    assert len(rows) == SUPPORTED
+    for row in rows:
+        expected = detector.detect(vectors[row.item_id])
+        assert (row.junk_label, row.junk_score) == (expected.label, expected.score)

@@ -15,6 +15,10 @@ Each signal is in [0, 1], with 1 the best:
   stored too, so a reason can say which way an exposure is off.
 - **resolution:** a logistic curve in megapixels, 0.5 at `RESOLUTION_MIDPOINT_MP`
   (2 MP), 0.12 at 1 MP and 0.98 at 4 MP.
+- **junk:** the most likely kind of junk and its probability, from the item's CLIP
+  embedding against text prompts (`photo_triage.pipeline.junk`). A video's
+  embedding is already the mean of its frames'. Null without CLIP's text encoder,
+  or without an embedding from `CLIP_MODEL`.
 
 Blur and exposure are measured on the picture scaled to `ANALYSIS_LONG_EDGE_PX`, so
 the blur threshold means the same for every camera, and a 48 MP photo costs no more
@@ -28,7 +32,7 @@ import logging
 import math
 import statistics
 from collections.abc import Sequence
-from dataclasses import astuple, dataclass
+from dataclasses import astuple, dataclass, replace
 from pathlib import Path
 
 import numpy as np
@@ -38,8 +42,10 @@ from numpy.typing import NDArray
 from PIL import Image
 from sqlalchemy.orm import Session, sessionmaker
 
-from photo_triage.db.models import Item, ItemFrame, Job, MediaType, Quality
+from photo_triage.db.models import Embedding, Item, ItemFrame, Job, MediaType, Quality
+from photo_triage.pipeline.embed import from_blob
 from photo_triage.pipeline.frames import frame_path
+from photo_triage.pipeline.junk import JunkDetector
 from photo_triage.pipeline.pictures import decode
 
 logger = logging.getLogger(__name__)
@@ -82,6 +88,8 @@ class Signals:
     bright_clipped_fraction: float
     mean_brightness: float
     resolution: float
+    junk_label: str | None = None
+    junk_score: float | None = None
 
 
 def blur_score(gray: NDArray[np.float32]) -> float:
@@ -149,10 +157,18 @@ def signals(pictures: Sequence[NDArray[np.float32]], width_px: int, height_px: i
     )
 
 
-def score(sessions: sessionmaker[Session], job: Job, photo_dir: Path, derived_dir: Path) -> bool:
+def score(
+    sessions: sessionmaker[Session],
+    job: Job,
+    photo_dir: Path,
+    derived_dir: Path,
+    junk: JunkDetector | None,
+    clip_model: str,
+) -> bool:
     """Score `job`'s item and store its signals. Returns whether they changed.
-    Raises `QualityError` if a picture can't be read, so the job is retried and then
-    parked."""
+    `junk` judges the item's `clip_model` embedding; without one, or without the
+    embedding, the junk columns are null. Raises `QualityError` if a picture can't be
+    read, so the job is retried and then parked."""
     assert job.item_id is not None
     item_id = job.item_id
     with sessions() as session:
@@ -161,6 +177,12 @@ def score(sessions: sessionmaker[Session], job: Job, photo_dir: Path, derived_di
             return False  # deleted since the job was queued
         sources = _sources(session, item, photo_dir, derived_dir)
         size = (item.width, item.height)
+        embedding = session.get(Embedding, item_id)
+        vector = (
+            from_blob(embedding.vector)
+            if embedding is not None and embedding.model == clip_model
+            else None
+        )
     if not all(source.is_file() for source in sources):
         # The next walk deals with a missing file; a video's frames come back with it.
         logger.info("Item %d's pictures are gone before its quality is scored", item_id)
@@ -171,6 +193,9 @@ def score(sessions: sessionmaker[Session], job: Job, photo_dir: Path, derived_di
     if width_px is None or height_px is None:
         height_px, width_px = pictures[0].shape  # the analysis size: a lower bound
     found = signals(pictures, width_px, height_px)
+    if junk is not None and vector is not None:
+        detected = junk.detect(vector)
+        found = replace(found, junk_label=detected.label, junk_score=detected.score)
     with sessions.begin() as session:
         if session.get(Item, item_id) is None:
             return False
@@ -186,6 +211,8 @@ def score(sessions: sessionmaker[Session], job: Job, photo_dir: Path, derived_di
                 bright_clipped_fraction=found.bright_clipped_fraction,
                 mean_brightness=found.mean_brightness,
                 resolution=found.resolution,
+                junk_label=found.junk_label,
+                junk_score=found.junk_score,
             )
         )
     return True
@@ -199,6 +226,8 @@ def _signals_of(row: Quality) -> Signals:
         bright_clipped_fraction=row.bright_clipped_fraction,
         mean_brightness=row.mean_brightness,
         resolution=row.resolution,
+        junk_label=row.junk_label,
+        junk_score=row.junk_score,
     )
 
 
