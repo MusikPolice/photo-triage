@@ -27,7 +27,7 @@ from photo_triage.pipeline.quality import aesthetic_score
 from photo_triage.settings import Settings
 from photo_triage.worker.__main__ import main
 from photo_triage.worker.queue import Stage
-from photo_triage.worker.stages import item_stages
+from photo_triage.worker.stages import ItemStage, item_stages
 
 
 @pytest.fixture
