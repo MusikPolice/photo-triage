@@ -27,6 +27,7 @@ from photo_triage.worker.queue import JobQueue, Stage
 
 if TYPE_CHECKING:
     from photo_triage.ml import ClipEmbedder
+    from photo_triage.pipeline.junk import JunkDetector
 
 logger = logging.getLogger(__name__)
 
@@ -97,12 +98,23 @@ def item_stages(settings: Settings) -> Mapping[str, ItemStage]:
             settings_fingerprint=settings.clip_model,
         ),
         # The photo or a video's frames, and its size from the metadata. After CLIP
-        # (plan §6.11), whose embedding the aesthetic and junk signals will read.
+        # (plan §6.11), whose embedding the aesthetic and junk signals read.
         Stage.QUALITY: ItemStage(
-            code_version=1,
+            # 2: junk detection (#172).
+            code_version=2,
             upstream=(Stage.SCAN, Stage.METADATA_READ, Stage.FRAMES, Stage.CLIP),
+            settings_fingerprint=_quality_fingerprint(settings),
         ),
     }
+
+
+def _quality_fingerprint(settings: Settings) -> str:
+    """`CLIP_MODEL`, and the junk prompts' digest, so changing them scores the
+    library again."""
+    # Here, not at the top: see the module docstring.
+    from photo_triage.pipeline.junk import prompts_digest
+
+    return f"{settings.clip_model}, junk {prompts_digest()}"
 
 
 NOOP_RUN_S = 0.2
@@ -128,9 +140,14 @@ def build_runners(
 
     `clip` embeds for the `clip` stage. By default it's `CLIP_MODEL` from
     `MODELS_DIR`, loaded by the first `clip` job, so a worker with no models still
-    runs the other stages; each `clip` job fails, saying where the models should be."""
+    runs the other stages; each `clip` job fails, saying where the models should be.
+
+    The first `quality` job embeds the junk prompts with CLIP's text encoder. Without
+    the export, the junk scores stay null, and that job logs where it should be."""
     sessions = sessionmaker(engine)
     embedder = clip
+    junk: JunkDetector | None = None
+    junk_loaded = False
 
     def run_walk(job: Job) -> None:
         with sessions.begin() as session:
@@ -187,9 +204,25 @@ def build_runners(
 
     def run_quality(job: Job) -> bool:
         # Here, not at the top: see the module docstring.
+        from photo_triage.ml import ModelMissingError, OnnxClip
         from photo_triage.pipeline import quality
+        from photo_triage.pipeline.junk import JunkDetector
 
-        return quality.score(sessions, job, settings.photo_dir, settings.derived_dir)
+        nonlocal junk, junk_loaded
+        if not junk_loaded:
+            junk_loaded = True
+            try:
+                # A text encoder of its own, dropped once the prompts are embedded,
+                # unless the worker already has an embedder (the fake, in tests).
+                texts = embedder or OnnxClip(
+                    settings.models_dir, settings.clip_model, settings.worker_threads
+                )
+                junk = JunkDetector.embed(texts)
+            except ModelMissingError as e:
+                logger.warning("%s The junk scores stay empty.", e)
+        return quality.score(
+            sessions, job, settings.photo_dir, settings.derived_dir, junk, settings.clip_model
+        )
 
     def run_layout(job: Job) -> None:
         # Here, not at the top: see the module docstring.

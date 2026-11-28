@@ -12,6 +12,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
 from photo_triage.db.models import Item, ItemStatus, Job, JobStatus, MediaType
+from photo_triage.pipeline.junk import prompts_digest
 from photo_triage.settings import Settings
 from photo_triage.worker.__main__ import main
 from photo_triage.worker.loop import Worker
@@ -311,8 +312,9 @@ def test_the_registered_item_stages(settings: Settings) -> None:
             settings_fingerprint="ViT-B-32",
         ),
         Stage.QUALITY: ItemStage(
-            code_version=1,
+            code_version=2,
             upstream=(Stage.SCAN, Stage.METADATA_READ, Stage.FRAMES, Stage.CLIP),
+            settings_fingerprint=f"ViT-B-32, junk {prompts_digest()}",
         ),
     }
 
