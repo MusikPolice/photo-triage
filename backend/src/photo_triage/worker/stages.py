@@ -27,8 +27,8 @@ from photo_triage.worker.queue import JobQueue, Stage
 
 if TYPE_CHECKING:
     from photo_triage.ml import ClipEmbedder
-    from photo_triage.pipeline.junk import JunkDetector
     from photo_triage.ml.aesthetic import AestheticHead
+    from photo_triage.pipeline.junk import JunkDetector
 
 logger = logging.getLogger(__name__)
 
