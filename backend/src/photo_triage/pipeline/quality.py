@@ -19,6 +19,13 @@ Each signal is in [0, 1], with 1 the best:
   embedding against text prompts (`photo_triage.pipeline.junk`). A video's
   embedding is already the mean of its frames'. Null without CLIP's text encoder,
   or without an embedding from `CLIP_MODEL`.
+- **aesthetic:** the LAION aesthetic predictor's rating of the item's CLIP embedding
+  (`photo_triage.ml.aesthetic`), roughly 1 to 10, mapped linearly to 0 at
+  `AESTHETIC_RATING_ZERO` (2.5) and 1 at `AESTHETIC_RATING_FULL` (6.5), and clamped.
+  So 0.5 is a rating of 4.5, the lowest cut LAION-Aesthetics published, and 1 is
+  6.5, its highest. The ratings bunch up: the tier-1 scenes rate 5.1 to 5.3 (0.65
+  to 0.69), the blurred fixture 4.7 (0.56) and the screenshot 2.7 (0.05). It's null
+  without the predictor's weights, or without an embedding from `CLIP_MODEL`.
 
 Blur and exposure are measured on the picture scaled to `ANALYSIS_LONG_EDGE_PX`, so
 the blur threshold means the same for every camera, and a 48 MP photo costs no more
@@ -43,6 +50,7 @@ from PIL import Image
 from sqlalchemy.orm import Session, sessionmaker
 
 from photo_triage.db.models import Embedding, Item, ItemFrame, Job, MediaType, Quality
+from photo_triage.ml.aesthetic import AestheticHead
 from photo_triage.pipeline.embed import from_blob
 from photo_triage.pipeline.frames import frame_path
 from photo_triage.pipeline.junk import JunkDetector
@@ -64,6 +72,8 @@ BRIGHT_MEAN_ZERO = 0.97
 RESOLUTION_MIDPOINT_MP = 2.0
 RESOLUTION_SLOPE_MP = 0.5
 """How fast the resolution curve rises: from 0.27 at 1.5 MP to 0.73 at 2.5 MP."""
+AESTHETIC_RATING_ZERO = 2.5
+AESTHETIC_RATING_FULL = 6.5
 
 
 class QualityError(Exception):
@@ -90,6 +100,7 @@ class Signals:
     resolution: float
     junk_label: str | None = None
     junk_score: float | None = None
+    aesthetic: float | None = None
 
 
 def blur_score(gray: NDArray[np.float32]) -> float:
@@ -132,6 +143,12 @@ def resolution_score(width_px: int, height_px: int) -> float:
     return 1.0 / (1.0 + math.exp(-(megapixels - RESOLUTION_MIDPOINT_MP) / RESOLUTION_SLOPE_MP))
 
 
+def aesthetic_score(rating: float) -> float:
+    """A predicted rating mapped to 0 to 1: linear from 2.5 to 6.5, clamped."""
+    span = AESTHETIC_RATING_FULL - AESTHETIC_RATING_ZERO
+    return min(1.0, max(0.0, (rating - AESTHETIC_RATING_ZERO) / span))
+
+
 def grayscale(image: Image.Image) -> NDArray[np.float32]:
     """The picture in grayscale, 0 to 255, scaled down to the analysis size if larger."""
     image.draft("L", (ANALYSIS_LONG_EDGE_PX, ANALYSIS_LONG_EDGE_PX))  # JPEG only
@@ -163,12 +180,14 @@ def score(
     photo_dir: Path,
     derived_dir: Path,
     junk: JunkDetector | None,
+    head: AestheticHead | None,
     clip_model: str,
 ) -> bool:
     """Score `job`'s item and store its signals. Returns whether they changed.
-    `junk` judges the item's `clip_model` embedding; without one, or without the
-    embedding, the junk columns are null. Raises `QualityError` if a picture can't be
-    read, so the job is retried and then parked."""
+    `junk` judges, and `head` rates, the item's `clip_model` embedding; without them,
+    or without the embedding, the junk columns and the aesthetic score are null.
+    Raises `QualityError` if a picture can't be read, so the job is retried and then
+    parked."""
     assert job.item_id is not None
     item_id = job.item_id
     with sessions() as session:
@@ -196,6 +215,8 @@ def score(
     if junk is not None and vector is not None:
         detected = junk.detect(vector)
         found = replace(found, junk_label=detected.label, junk_score=detected.score)
+    if head is not None and vector is not None:
+        found = replace(found, aesthetic=aesthetic_score(head.rating(vector)))
     with sessions.begin() as session:
         if session.get(Item, item_id) is None:
             return False
@@ -213,6 +234,7 @@ def score(
                 resolution=found.resolution,
                 junk_label=found.junk_label,
                 junk_score=found.junk_score,
+                aesthetic=found.aesthetic,
             )
         )
     return True
@@ -228,6 +250,7 @@ def _signals_of(row: Quality) -> Signals:
         resolution=row.resolution,
         junk_label=row.junk_label,
         junk_score=row.junk_score,
+        aesthetic=row.aesthetic,
     )
 
 
