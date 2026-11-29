@@ -102,3 +102,15 @@ export function formatDimensions(
 export function fileName(path: string): string {
   return path.split("/").at(-1) ?? path;
 }
+
+export type ItemQuality = components["schemas"]["ItemQuality"];
+
+/** Why a flagged item was flagged, as a sentence: "Blurry, underexposed and likely
+ * screenshot". Null if it isn't flagged, or has no reasons. */
+export function flagReasons(quality: ItemQuality): string | null {
+  if (!quality.flagged || quality.reasons.length === 0) return null;
+  const reasons = [...quality.reasons];
+  const last = reasons.pop() ?? "";
+  const text = reasons.length === 0 ? last : `${reasons.join(", ")} and ${last}`;
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}

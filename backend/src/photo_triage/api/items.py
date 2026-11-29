@@ -25,7 +25,8 @@ from starlette.types import Receive, Scope, Send
 
 from photo_triage.api.deps import DbSession, get_settings, get_similarity
 from photo_triage.api.similarity import Similarity
-from photo_triage.db.models import Item, ItemStatus, MediaType, Tag
+from photo_triage.db.models import Item, ItemStatus, MediaType, Quality, Tag
+from photo_triage.flagging import QualityRules, Scores, judge, quality_rules
 from photo_triage.pipeline import viewing
 from photo_triage.pipeline.thumbnails import MAP_SIZE, Thumbnail, thumbnail_path
 from photo_triage.settings import Settings
@@ -88,6 +89,66 @@ class ItemDetails(BaseModel):
     tags: list[str]
     """Its tags from every source, imported from the file, added by people or by the
     LLM: each once, alphabetically, ignoring case."""
+    quality: "ItemQuality"
+
+
+class QualitySignals(BaseModel):
+    """What the `quality` stage measured, each 0 to 1 with 1 the best, but the junk
+    score, a probability (plan §6.8)."""
+
+    blur: float
+    exposure: float
+    resolution: float
+    aesthetic: float | None
+    """None without the aesthetic predictor's weights."""
+    junk_label: str | None
+    """The likeliest kind of junk, e.g. `screenshot`."""
+    junk_score: float | None
+
+
+class ItemQuality(BaseModel):
+    signals: QualitySignals | None
+    """None until the item is scored."""
+    composite: float | None
+    """The weighted mean of the signals (`QUALITY_WEIGHTS`), None until scored."""
+    flagged: bool
+    reasons: list[str]
+    """Why it's flagged, in plain words, e.g. "blurry", "likely screenshot",
+    "damaged". Empty unless flagged."""
+
+
+def item_quality(session: Session, item: Item, rules: QualityRules) -> ItemQuality:
+    """The item's signals and, worked out from them now, its verdict."""
+    row = session.get(Quality, item.id)
+    scores = (
+        None
+        if row is None
+        else Scores(
+            blur=row.blur,
+            exposure=row.exposure,
+            resolution=row.resolution,
+            mean_brightness=row.mean_brightness,
+            aesthetic=row.aesthetic,
+            junk_label=row.junk_label,
+            junk_score=row.junk_score,
+        )
+    )
+    verdict = judge(scores, item.damaged, rules)
+    return ItemQuality(
+        signals=None
+        if row is None
+        else QualitySignals(
+            blur=row.blur,
+            exposure=row.exposure,
+            resolution=row.resolution,
+            aesthetic=row.aesthetic,
+            junk_label=row.junk_label,
+            junk_score=row.junk_score,
+        ),
+        composite=verdict.composite,
+        flagged=verdict.flagged,
+        reasons=list(verdict.reasons),
+    )
 
 
 def item_tags(session: Session, item_id: int) -> list[str]:
@@ -110,7 +171,9 @@ def _active(session: DbSession, item_id: int) -> Item:
 
 
 @router.get("/items/{item_id}", responses={404: {"description": "No such item"}})
-def details(item_id: int, session: DbSession) -> ItemDetails:
+def details(
+    item_id: int, session: DbSession, settings: Annotated[Settings, Depends(get_settings)]
+) -> ItemDetails:
     """What the lightbox shows about an item."""
     item = _active(session, item_id)
     tags = item_tags(session, item_id)
@@ -125,6 +188,7 @@ def details(item_id: int, session: DbSession) -> ItemDetails:
         file_size_bytes=item.file_size_bytes,
         damaged=item.damaged,
         tags=tags,
+        quality=item_quality(session, item, quality_rules(settings)),
     )
 
 

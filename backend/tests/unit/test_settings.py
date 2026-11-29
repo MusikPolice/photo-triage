@@ -39,6 +39,9 @@ PUBLIC_SETTINGS = {
     "tz",
     "thumbnail_size",
     "video_sample_frames",
+    "quality_weights",
+    "quality_threshold",
+    "junk_threshold",
     "duplicate_similarity_threshold",
     "trash_retention_days",
     "exif_writes_enabled",
@@ -155,7 +158,9 @@ def test_summary_lists_every_setting(settings: Settings) -> None:
 
     assert f"DATA_DIR={settings.data_dir}" in summary
     assert "LOG_LEVEL=INFO" in summary
-    assert summary.count("=") == len(Settings.model_fields)
+    assert "QUALITY_WEIGHTS=blur=0.35,exposure=0.2,resolution=0.15,aesthetic=0.3" in summary
+    for name in Settings.model_fields:
+        assert f"{name.upper()}=" in summary
 
 
 def test_missing_photo_dir_is_named_alone() -> None:
@@ -454,3 +459,44 @@ def test_an_unwritable_library_is_a_warning_that_trashing_will_fail(read_only: P
     assert warning is not None
     assert warning.startswith(f"PHOTO_DIR ({read_only}) isn't writable")
     assert warning.endswith("Trashing a file will fail.")
+
+
+def test_quality_weights_parse_with_signals_left_out_weighing_0(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("PHOTO_DIR", "/photos")
+    monkeypatch.setenv("QUALITY_WEIGHTS", " Blur=1, exposure = 0.5 ")
+
+    weights = load_settings().quality_weights
+
+    assert weights == {"blur": 1.0, "exposure": 0.5, "resolution": 0.0, "aesthetic": 0.0}
+    assert str(weights) == "blur=1,exposure=0.5,resolution=0,aesthetic=0"
+
+
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        ("blur=0.5,sharpness=1", "'sharpness=1' isn't NAME=WEIGHT"),
+        ("blur", "'blur' isn't NAME=WEIGHT"),
+        ("blur=lots", "blur's weight 'lots' isn't a number"),
+        ("blur=-1", "blur's weight must be 0 or more"),
+        ("blur=nan", "blur's weight must be 0 or more"),
+        ("aesthetic=1", "blur, exposure or resolution needs a weight above 0"),
+    ],
+)
+def test_bad_quality_weights_stop_startup(
+    monkeypatch: pytest.MonkeyPatch, value: str, message: str
+) -> None:
+    monkeypatch.setenv("PHOTO_DIR", "/photos")
+    monkeypatch.setenv("QUALITY_WEIGHTS", value)
+    with pytest.raises(SettingsError, match="QUALITY_WEIGHTS") as error:
+        load_settings()
+    assert message in str(error.value)
+
+
+@pytest.mark.parametrize("name", ["QUALITY_THRESHOLD", "JUNK_THRESHOLD"])
+def test_thresholds_are_between_0_and_1(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    monkeypatch.setenv("PHOTO_DIR", "/photos")
+    monkeypatch.setenv(name, "1.5")
+    with pytest.raises(SettingsError, match=name):
+        load_settings()

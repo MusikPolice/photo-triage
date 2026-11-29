@@ -324,9 +324,12 @@ embeddings
 layout
   item_id, x, y, layout_version
 
-quality
-  item_id, blur, exposure, resolution, aesthetic, junk_label, junk_score,
-  composite, flag_reasons (json)
+quality                            -- signals only; the composite, whether it's
+  item_id, blur, exposure,         --   flagged and why are computed when read,
+  dark_clipped_fraction,           --   from QUALITY_WEIGHTS and the thresholds
+  bright_clipped_fraction,
+  mean_brightness, resolution,
+  aesthetic, junk_label, junk_score
 
 reviews                            -- quality + duplicate decisions
   id, item_id, kind (quality | duplicate), decision (keep | delete | skip),
@@ -403,6 +406,7 @@ Environment variables, documented in `.env.example`:
 | `OLLAMA_MODEL` | `moondream` | Vision model for tagging |
 | `CLIP_MODEL` | `ViT-B-32` | CLIP model |
 | `MODELS_DIR` | `~/.cache/photo-triage/models` | Model weights: CLIP's ONNX export, InsightFace's and the aesthetic predictor's (in Docker: `/models`, bind-mounted read-only from a host folder) |
+| `QUALITY_WEIGHTS` | `blur=0.35,exposure=0.2,resolution=0.15,aesthetic=0.3` | Each signal's weight in the composite quality score, a weighted mean; an item with no aesthetic score is scored on the others |
 | `QUALITY_THRESHOLD` | `0.35` | Composite quality score below which items are flagged |
 | `JUNK_THRESHOLD` | `0.7` | Junk probability above which items are flagged |
 | `DUPLICATE_SIMILARITY_THRESHOLD` | `0.98` | CLIP cosine similarity for duplicate linking |
