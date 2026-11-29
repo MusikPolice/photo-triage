@@ -42,7 +42,6 @@ from photo_triage.db.models import (
     ItemStatus,
     MediaType,
     MetadataWrite,
-    Quality,
     QualityLease,
     Review,
     ReviewKind,
@@ -112,23 +111,19 @@ class QualityUndone(BaseModel):
 
 def queue(session: Session, rules: QualityRules) -> list[int]:
     """The ids of the items waiting for review, worst first."""
-    rows = session.execute(
-        sa.select(
-            Item.id,
-            Item.damaged,
-            Item.reviewed,
-            Quality.blur,
-            Quality.exposure,
-            Quality.resolution,
-            Quality.mean_brightness,
-            Quality.aesthetic,
-            Quality.junk_score,
-            Quality.junk_label,
+    # Plain SQL and tuples: building ORM rows for 100k items would double the time.
+    rows = (
+        session.connection()
+        .exec_driver_sql(
+            "SELECT items.id, items.damaged, items.reviewed, quality.blur, quality.exposure, "
+            "quality.resolution, quality.mean_brightness, quality.aesthetic, "
+            "quality.junk_score, quality.junk_label "
+            "FROM items LEFT OUTER JOIN quality ON quality.item_id = items.id "
+            "WHERE items.status = ? AND (quality.item_id IS NOT NULL OR items.damaged)",
+            (ItemStatus.ACTIVE.value,),
         )
-        .outerjoin(Quality, Quality.item_id == Item.id)
-        .where(Item.status == ItemStatus.ACTIVE)
-        .where(sa.or_(Quality.item_id.is_not(None), Item.damaged))
-    ).all()
+        .all()
+    )
     kept = set(
         session.scalars(
             sa.select(Review.item_id).where(
@@ -138,7 +133,8 @@ def queue(session: Session, rules: QualityRules) -> list[int]:
             )
         )
     )
-    rows = [r for r in rows if r.id not in kept and REVIEWED_MARKER not in (r.reviewed or [])]
+    # `reviewed` is JSON text; the marker is a word that no other kind contains.
+    rows = [r for r in rows if r[0] not in kept and f'"{REVIEWED_MARKER}"' not in (r[2] or "")]
     if not rows:
         return []
 
@@ -152,15 +148,15 @@ def queue(session: Session, rules: QualityRules) -> list[int]:
         mean_brightness=column(6),
         aesthetic=column(7),
         junk_score=column(8),
-        junk_label=[r.junk_label for r in rows],
-        damaged=np.array([bool(r.damaged) for r in rows]),
+        junk_label=[r[9] for r in rows],
+        damaged=np.array([bool(r[1]) for r in rows]),
     )
     judged = judge_columns(columns, rules)
     # A damaged photo not scored yet has no composite: it's flagged, and first.
     badness = np.fmin(judged.composite, 1.0 - np.nan_to_num(columns.junk_score, nan=0.0))
     badness = np.where(columns.damaged, -1.0, badness)
     flagged = np.flatnonzero(judged.flagged)
-    ids = np.array([r.id for r in rows])
+    ids = np.array([r[0] for r in rows])
     order = flagged[np.lexsort((ids[flagged], badness[flagged]))]
     return [int(i) for i in ids[order]]
 
@@ -228,7 +224,7 @@ def decide(
     """Keep the item, or move it to the trash."""
     now = clock()
     with session.begin():
-        if item_id not in queue(session, quality_rules(settings)):
+        if not _waiting(session, item_id, quality_rules(settings)):
             raise HTTPException(404, "That item isn't waiting for review")
         lease = session.get(QualityLease, item_id)
         if lease is not None and lease.expires_at > now and lease.reviewer != body.reviewer:
@@ -320,6 +316,24 @@ def release(item_id: int, body: QualityReleaseRequest, session: DbSession) -> No
                 QualityLease.item_id == item_id, QualityLease.reviewer == body.reviewer
             )
         )
+
+
+def _waiting(session: Session, item_id: int, rules: QualityRules) -> bool:
+    """Whether the item is in the queue: active, flagged, not marked and not kept."""
+    item = session.get(Item, item_id)
+    if item is None or item.status != ItemStatus.ACTIVE:
+        return False
+    if REVIEWED_MARKER in (item.reviewed or []):
+        return False
+    kept = session.scalar(
+        sa.select(Review.id).where(
+            Review.item_id == item_id,
+            Review.kind == ReviewKind.QUALITY,
+            Review.decision == Decision.KEEP,
+            Review.undone_at.is_(None),
+        )
+    )
+    return kept is None and item_quality(session, item, rules).flagged
 
 
 def _file_kinds(session: Session, item: Item) -> list[str]:
