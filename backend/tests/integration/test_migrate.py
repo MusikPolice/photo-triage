@@ -160,6 +160,7 @@ def test_logs_the_backup_and_each_migration_at_info(
         "Applied migration 0018: metadata_writes: the write queue and write log",
         "Applied migration 0019: reviews, duplicate group leases, and items' reviewed markers",
         "Applied migration 0020: quality signals per item",
+        "Applied migration 0021: quality review: leases, and undone decisions",
         f"The database is at revision {head_revision()}",
     ]
 

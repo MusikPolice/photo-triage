@@ -156,7 +156,7 @@ The app's home screen: every item as a point in a 2D layout produced by UMAP ove
 
 **Lightbox & similarity walk.** Opening an item shows it full-size with metadata, tags, people, and a strip of its nearest CLIP neighbors. Clicking a neighbor opens it and re-centers the map on it — a way to wander through the library. A **Move to trash** button trashes the open item (§6.8), closing the lightbox with an undo, so a phone can trash one item at a time.
 
-**Lasso select → bulk actions** (desktop only). Draw around a region to select items, then: move to trash, add/remove a tag, assign to a person, or send to the quality review queue.
+**Lasso select → bulk actions** (desktop only). Draw around a region to select items, then: move to trash, add/remove a tag, or assign to a person. (No "send to the quality review queue": items bad enough to lasso are trashed from the lasso.)
 
 **Device split.** Phones: pan, pinch-zoom, search, filters, lightbox. Desktop: all of the above plus lasso and bulk actions. Performance target: smooth pan/zoom with 100k points on a mid-range phone.
 
@@ -206,7 +206,7 @@ Within a group, items are ranked by quality score to recommend the best keeper.
 
 A composite score (weights configurable) plus junk probability decide entry into the queue (`QUALITY_THRESHOLD`, `JUNK_THRESHOLD`). Each flagged item displays **why** it was flagged ("blurry", "likely screenshot", "overexposed"), which also helps calibrate thresholds.
 
-**Review UI.** One item at a time, worst-first, phone-friendly. Keep / Skip / Delete. Keep writes a reviewed marker to the file (§6.10) so it's never re-queued, even after a DB rebuild.
+**Review UI.** One item at a time, worst-first, phone-friendly. Keep / Delete, and Undo of the last decision; no Skip. Keep says the flag was a false positive: it writes a reviewed marker to the file (§6.10) so it's never re-queued, even after a DB rebuild. Delete moves it to the trash. Undoing a Keep takes its marker back out, and undoing a Delete restores the item; either way it returns to the queue.
 
 **Deletion = move to trash.** All deletes (quality, duplicates, lasso, the lightbox's Move to trash) move the file to `TRASH_DIR`, preserving its relative path. The trash view lists trashed items with restore. Items are permanently purged after `TRASH_RETENTION_DAYS` (default 30), by a daily purge job. While `EXIF_WRITES_ENABLED` is off, the purge is a dry run too: it logs each file it would delete and deletes nothing, so nothing irreversible happens to a library file until writes are enabled. Moving to the trash isn't blocked, since a restore undoes it.
 
@@ -333,7 +333,9 @@ quality                            -- signals only; the composite, whether it's
 
 reviews                            -- quality + duplicate decisions
   id, item_id, kind (quality | duplicate), decision (keep | delete | skip),
-  actor, decided_at
+  actor, decided_at, undone_at     -- an undone decision no longer counts
+quality_leases                     -- a queued item a reviewer is looking at (§10)
+  item_id, reviewer, expires_at
 
 duplicate_groups
   id, status (pending | resolved | skipped), created_at, resolved_at, actor,
