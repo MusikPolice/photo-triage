@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 from starlette.requests import ClientDisconnect
 
 from photo_triage.api import items
-from photo_triage.db.models import Item, ItemStatus, MediaType, Tag, TagSource
+from photo_triage.db.models import Item, ItemStatus, MediaType, Quality, Tag, TagSource
 from photo_triage.pipeline import viewing
 from photo_triage.settings import Settings
 
@@ -114,7 +114,78 @@ async def test_details_say_what_the_lightbox_shows(
         "file_size_bytes": (Path("photos/metadata/keywords.jpg")).stat().st_size,
         "damaged": False,
         "tags": ["apple", "Tofino", "zebra"],
+        "quality": {"signals": None, "composite": None, "flagged": False, "reasons": []},
     }
+
+
+def _score(engine: Engine, item_id: int, **signals: Any) -> None:
+    values: dict[str, Any] = {
+        "blur": 0.9,
+        "exposure": 1.0,
+        "dark_clipped_fraction": 0.0,
+        "bright_clipped_fraction": 0.0,
+        "mean_brightness": 0.45,
+        "resolution": 0.95,
+        "aesthetic": 0.7,
+        "junk_label": "screenshot",
+        "junk_score": 0.1,
+        **signals,
+    }
+    with Session(engine) as session, session.begin():
+        session.add(Quality(item_id=item_id, **values))
+
+
+async def test_details_include_the_signals_and_the_composite(
+    client: AsyncClient, add_item: Callable[..., int], migrated: Engine
+) -> None:
+    item_id = add_item("scenes/scene-01.jpg")
+    _score(migrated, item_id)
+
+    quality = (await client.get(f"/api/items/{item_id}")).json()["quality"]
+
+    assert quality["signals"] == {
+        "blur": 0.9,
+        "exposure": 1.0,
+        "resolution": 0.95,
+        "aesthetic": 0.7,
+        "junk_label": "screenshot",
+        "junk_score": 0.1,
+    }
+    assert quality["composite"] == pytest.approx(0.35 * 0.9 + 0.2 + 0.15 * 0.95 + 0.3 * 0.7)
+    assert (quality["flagged"], quality["reasons"]) == (False, [])
+
+
+async def test_a_flagged_item_s_details_say_why(
+    client: AsyncClient, add_item: Callable[..., int], migrated: Engine
+) -> None:
+    item_id = add_item("quality/screenshot.jpg")
+    _score(migrated, item_id, blur=0.2, junk_score=0.95)
+
+    quality = (await client.get(f"/api/items/{item_id}")).json()["quality"]
+
+    assert quality["flagged"] is True
+    assert quality["reasons"] == ["likely screenshot", "blurry"]
+
+
+async def test_the_thresholds_come_from_the_settings(
+    client: AsyncClient, app: FastAPI, add_item: Callable[..., int], migrated: Engine
+) -> None:
+    item_id = add_item("scenes/scene-01.jpg")
+    _score(migrated, item_id, resolution=0.3)
+    settings: Settings = app.state.settings
+    app.state.settings = settings.model_copy(update={"quality_threshold": 0.9})
+
+    quality = (await client.get(f"/api/items/{item_id}")).json()["quality"]
+
+    assert (quality["flagged"], quality["reasons"]) == (True, ["low resolution"])
+
+
+async def test_a_damaged_photo_is_flagged_before_it_s_scored(
+    client: AsyncClient, add_item: Callable[..., int]
+) -> None:
+    item_id = add_item("broken/damaged.jpg", damaged=True)
+    quality = (await client.get(f"/api/items/{item_id}")).json()["quality"]
+    assert quality == {"signals": None, "composite": None, "flagged": True, "reasons": ["damaged"]}
 
 
 @pytest.mark.parametrize("status", [ItemStatus.TRASHED, ItemStatus.MISSING, ItemStatus.PURGED])

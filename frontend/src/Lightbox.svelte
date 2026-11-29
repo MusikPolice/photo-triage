@@ -5,6 +5,7 @@
    * closes it. */
   import {
     fileName,
+    flagReasons,
     formatBytes,
     formatDimensions,
     formatDuration,
@@ -92,6 +93,7 @@
 
   const folder = $derived(item === null ? "" : item.path.split("/").slice(0, -1).join("/"));
   const dimensions = $derived(item === null ? null : formatDimensions(item.width, item.height));
+  const flagged = $derived(item === null ? null : flagReasons(item.quality));
 </script>
 
 <dialog
@@ -163,6 +165,12 @@
       </div>
       {#if trashFailure !== null}
         <p class="failure" role="alert">Couldn't move it to the trash: {trashFailure}</p>
+      {/if}
+      {#if flagged !== null}
+        <section class="flagged" aria-label="Flagged">
+          <h3>Flagged for review</h3>
+          <p>{flagged}</p>
+        </section>
       {/if}
       <section class="similar" aria-label="Similar">
         <h3>Similar</h3>
@@ -385,6 +393,24 @@
     margin: 1rem 0 0;
     font-size: 0.875rem;
     color: var(--muted);
+  }
+
+  .flagged {
+    margin: 0 0 1.25rem;
+    padding: 0.5rem 0.75rem;
+    border-left: 3px solid var(--idle);
+    background: var(--header-bg);
+    border-radius: 0 0.375rem 0.375rem 0;
+  }
+
+  .flagged h3 {
+    margin: 0;
+    font-size: 0.8125rem;
+    color: var(--muted);
+  }
+
+  .flagged p {
+    margin: 0;
   }
 
   .tags {

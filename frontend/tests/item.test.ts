@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   fileName,
+  flagReasons,
   formatBytes,
   formatDimensions,
   formatDuration,
@@ -112,5 +113,37 @@ describe("formatting", () => {
       "2019-04-15_10-20-30-beach.jpg",
     );
     expect(fileName("top.jpg")).toBe("top.jpg");
+  });
+});
+
+describe("flagReasons", () => {
+  const quality = (flagged: boolean, reasons: string[]) => ({
+    signals: null,
+    composite: null,
+    flagged,
+    reasons,
+  });
+
+  it("says one reason as a sentence", () => {
+    expect(flagReasons(quality(true, ["blurry"]))).toBe("Blurry");
+  });
+
+  it("joins two reasons with 'and'", () => {
+    expect(flagReasons(quality(true, ["likely screenshot", "blurry"]))).toBe(
+      "Likely screenshot and blurry",
+    );
+  });
+
+  it("lists more reasons with commas, the last after 'and'", () => {
+    expect(
+      flagReasons(
+        quality(true, ["damaged", "underexposed", "low resolution", "low aesthetic score"]),
+      ),
+    ).toBe("Damaged, underexposed, low resolution and low aesthetic score");
+  });
+
+  it("is null for an item that isn't flagged", () => {
+    expect(flagReasons(quality(false, []))).toBeNull();
+    expect(flagReasons(quality(true, []))).toBeNull();
   });
 });

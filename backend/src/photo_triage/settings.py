@@ -46,6 +46,51 @@ def _schedule(value: object) -> schedule.Schedule:
     return schedule.parse(value)
 
 
+QUALITY_SIGNALS = ("blur", "exposure", "resolution", "aesthetic")
+"""The signals the composite quality score weighs (plan §6.8)."""
+
+
+class QualityWeights(dict[str, float]):
+    """Each signal's weight in the composite, from `blur=0.35,exposure=0.2,...`:
+    every one of `QUALITY_SIGNALS`, those left out weighing 0. Shown as it's written."""
+
+    def __str__(self) -> str:
+        return ",".join(f"{name}={weight:g}" for name, weight in self.items())
+
+
+def _quality_weights(value: object) -> QualityWeights:
+    if isinstance(value, QualityWeights):
+        return value
+    if not isinstance(value, str):
+        raise ValueError("expected text")
+    weights: dict[str, float] = dict.fromkeys(QUALITY_SIGNALS, 0.0)
+    for part in value.split(","):
+        if not part.strip():
+            continue
+        name, sep, number = part.partition("=")
+        name = name.strip().lower()
+        if not sep or name not in weights:
+            raise ValueError(
+                f"{part.strip()!r} isn't NAME=WEIGHT for one of {', '.join(QUALITY_SIGNALS)}"
+            )
+        try:
+            weight = float(number)
+        except ValueError:
+            raise ValueError(f"{name}'s weight {number.strip()!r} isn't a number") from None
+        if not weight >= 0 or weight == float("inf"):
+            raise ValueError(f"{name}'s weight must be 0 or more")
+        weights[name] = weight
+    if not any(weights[name] > 0 for name in QUALITY_SIGNALS if name != "aesthetic"):
+        # An item with no aesthetic score is scored on the rest, which must count.
+        raise ValueError("blur, exposure or resolution needs a weight above 0")
+    return QualityWeights(weights)
+
+
+QualityWeightsSetting = Annotated[
+    QualityWeights, NoDecode, PlainValidator(_quality_weights), PlainSerializer(str)
+]
+
+
 TRASH_FOLDER = ".photo-triage-trash"
 """The trash's name inside `PHOTO_DIR`, where it is by default (plan §6.8)."""
 
@@ -126,6 +171,17 @@ class Settings(BaseSettings):
 
     video_sample_frames: Annotated[int, Field(ge=1)] = 5
     """Frames sampled from each video, which the stages after it read (plan §6.1)."""
+
+    quality_weights: QualityWeightsSetting = _quality_weights(
+        "blur=0.35,exposure=0.2,resolution=0.15,aesthetic=0.3"
+    )
+    """Each signal's weight in the composite quality score (plan §6.8)."""
+
+    quality_threshold: Annotated[float, Field(ge=0, le=1)] = 0.35
+    """Composite quality score below which an item is flagged (plan §6.8)."""
+
+    junk_threshold: Annotated[float, Field(ge=0, le=1)] = 0.7
+    """Junk probability above which an item is flagged (plan §6.8)."""
 
     duplicate_similarity_threshold: Annotated[float, Field(gt=0, le=1)] = 0.98
     """CLIP cosine similarity at or above which two items are duplicates (plan §6.7).

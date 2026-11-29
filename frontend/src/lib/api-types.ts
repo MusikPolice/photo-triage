@@ -552,6 +552,7 @@ export interface components {
       media_type: components["schemas"]["MediaType"];
       /** Path */
       path: string;
+      quality: components["schemas"]["ItemQuality"];
       /** Tags */
       tags: string[];
       /** Taken At Local */
@@ -563,6 +564,16 @@ export interface components {
     ItemIds: {
       /** Item Ids */
       item_ids: number[];
+    };
+    /** ItemQuality */
+    ItemQuality: {
+      /** Composite */
+      composite: number | null;
+      /** Flagged */
+      flagged: boolean;
+      /** Reasons */
+      reasons: string[];
+      signals: components["schemas"]["QualitySignals"] | null;
     };
     /** LoggedWrite */
     LoggedWrite: {
@@ -666,6 +677,25 @@ export interface components {
     NextRequest: {
       /** Reviewer */
       reviewer: string;
+    };
+    /**
+     * QualitySignals
+     * @description What the `quality` stage measured, each 0 to 1 with 1 the best, but the junk
+     *     score, a probability (plan §6.8).
+     */
+    QualitySignals: {
+      /** Aesthetic */
+      aesthetic: number | null;
+      /** Blur */
+      blur: number;
+      /** Exposure */
+      exposure: number;
+      /** Junk Label */
+      junk_label: string | null;
+      /** Junk Score */
+      junk_score: number | null;
+      /** Resolution */
+      resolution: number;
     };
     /** ReleaseRequest */
     ReleaseRequest: {
