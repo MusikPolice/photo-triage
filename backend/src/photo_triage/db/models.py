@@ -218,8 +218,9 @@ class Quality(Base):
     `photo_triage.pipeline.quality`. A video's are the medians of its frames'.
 
     The composite score and flag reasons are worked out from these when read, so
-    changing their weights or thresholds needs no re-run. The aesthetic and junk
-    signals stay null until their stages fill them in.
+    changing their weights or thresholds needs no re-run (`photo_triage.flagging`).
+    The aesthetic score is null without its predictor's weights, and the junk
+    columns without CLIP's text encoder.
     """
 
     __tablename__ = "quality"
@@ -302,6 +303,10 @@ class Review(Base):
     __table_args__ = (
         # An item's decisions.
         sa.Index("ix_reviews_item_id", "item_id"),
+        # The quality queue leaves out the items kept and not undone.
+        sa.Index(
+            "ix_reviews_kind_decision_undone_at_item_id", "kind", "decision", "undone_at", "item_id"
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -310,6 +315,23 @@ class Review(Base):
     decision: Mapped[Decision] = mapped_column(_enum(Decision, "decision"))
     actor: Mapped[str] = mapped_column(sa.String(255))
     decided_at: Mapped[dt.datetime] = mapped_column(UTCDateTime)
+    undone_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime)
+    """When the decision was undone, so it no longer counts. The row stays, a record
+    that it was made."""
+
+
+class QualityLease(Base):
+    """An item in the quality review queue held for the reviewer looking at it, so
+    another doesn't get it too (plan §10). The reviewer is a token the page makes
+    for itself, not the actor."""
+
+    __tablename__ = "quality_leases"
+
+    item_id: Mapped[int] = mapped_column(
+        sa.ForeignKey("items.id", ondelete="CASCADE"), primary_key=True
+    )
+    reviewer: Mapped[str] = mapped_column(sa.String(64))
+    expires_at: Mapped[dt.datetime] = mapped_column(UTCDateTime)
 
 
 class DuplicateMember(Base):
