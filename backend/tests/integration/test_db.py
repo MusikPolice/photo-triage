@@ -211,3 +211,25 @@ def test_job_stats_keep_their_counts_between_daily_and_hourly_rows(
             ("2026-10-03", "clip", 15, 3, 90.5),
             ("2026-10-03", "scan", 2, 0, 1.0),
         ]
+
+
+def test_queued_jobs_are_re_prioritised_with_metadata_reads_before_scans(
+    engine: Engine, alembic_cfg: Config
+) -> None:
+    command.upgrade(alembic_cfg, "0022")
+    with engine.begin() as conn:
+        conn.exec_driver_sql(
+            "INSERT INTO jobs (stage, priority, status, attempts, enqueued_at) VALUES "
+            "('scan', 1, 'pending', 0, '2026-10-03 12:00:00'), "
+            "('metadata_read', 1, 'pending', 0, '2026-10-03 12:00:01'), "
+            "('clip', 3, 'done', 1, '2026-10-03 12:00:02')"
+        )
+
+    command.upgrade(alembic_cfg, "0023")
+    with Session(engine) as session:
+        rows = session.execute(sa.select(Job.stage, Job.priority).order_by(Job.id)).all()
+        assert [tuple(r) for r in rows] == [("scan", 3), ("metadata_read", 2), ("clip", 5)]
+
+    command.downgrade(alembic_cfg, "0022")
+    with Session(engine) as session:
+        assert session.scalars(sa.select(Job.priority).order_by(Job.id)).all() == [1, 1, 3]
