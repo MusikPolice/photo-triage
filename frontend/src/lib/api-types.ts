@@ -278,6 +278,87 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/quality/next": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Next Item
+     * @description The item for this reviewer to look at, now held for them for `LEASE`: the one
+     *     they hold already, or the worst nobody else holds.
+     */
+    post: operations["next_item_api_quality_next_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/quality/reviews/{review_id}/undo": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Undo
+     * @description Undo a decision, the last on its item: the item comes back to the queue.
+     */
+    post: operations["undo_api_quality_reviews__review_id__undo_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/quality/{item_id}/decide": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Decide
+     * @description Keep the item, or move it to the trash.
+     */
+    post: operations["decide_api_quality__item_id__decide_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/quality/{item_id}/release": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Release
+     * @description Let another reviewer have the item, if this reviewer holds it.
+     */
+    post: operations["release_api_quality__item_id__release_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/scan": {
     parameters: {
       query?: never;
@@ -679,6 +760,42 @@ export interface components {
       reviewer: string;
     };
     /**
+     * QualityAction
+     * @enum {string}
+     */
+    QualityAction: "keep" | "delete";
+    /** QualityDecideRequest */
+    QualityDecideRequest: {
+      action: components["schemas"]["QualityAction"];
+      /** Reviewer */
+      reviewer: string;
+    };
+    /** QualityDecided */
+    QualityDecided: {
+      /** Review Id */
+      review_id: number | null;
+      /** Skipped */
+      skipped: components["schemas"]["Skipped"][];
+    };
+    /** QualityNext */
+    QualityNext: {
+      item: components["schemas"]["QueuedItem"] | null;
+      /** Lease Expires At */
+      lease_expires_at: string | null;
+      /** Remaining */
+      remaining: number;
+    };
+    /** QualityNextRequest */
+    QualityNextRequest: {
+      /** Reviewer */
+      reviewer: string;
+    };
+    /** QualityReleaseRequest */
+    QualityReleaseRequest: {
+      /** Reviewer */
+      reviewer: string;
+    };
+    /**
      * QualitySignals
      * @description What the `quality` stage measured, each 0 to 1 with 1 the best, but the junk
      *     score, a probability (plan §6.8).
@@ -696,6 +813,34 @@ export interface components {
       junk_score: number | null;
       /** Resolution */
       resolution: number;
+    };
+    /** QualityUndone */
+    QualityUndone: {
+      /** Item Id */
+      item_id: number;
+      /** Skipped */
+      skipped: components["schemas"]["Skipped"][];
+    };
+    /** QueuedItem */
+    QueuedItem: {
+      /** Damaged */
+      damaged: boolean;
+      /** Height */
+      height: number | null;
+      /** Id */
+      id: number;
+      media_type: components["schemas"]["MediaType"];
+      /** Path */
+      path: string;
+      quality: components["schemas"]["ItemQuality"];
+      /** Taken At Local */
+      taken_at_local: string | null;
+      /** Thumbnail Url */
+      thumbnail_url: string;
+      /** View Url */
+      view_url: string;
+      /** Width */
+      width: number | null;
     };
     /** ReleaseRequest */
     ReleaseRequest: {
@@ -1354,6 +1499,166 @@ export interface operations {
         content: {
           "application/json": components["schemas"]["WriteLog"];
         };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  next_item_api_quality_next_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["QualityNextRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["QualityNext"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  undo_api_quality_reviews__review_id__undo_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        review_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["QualityUndone"];
+        };
+      };
+      /** @description No such quality decision */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description QualityUndone already, or not the item's last decision */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  decide_api_quality__item_id__decide_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        item_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["QualityDecideRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["QualityDecided"];
+        };
+      };
+      /** @description No such item in the queue */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Another reviewer has it */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  release_api_quality__item_id__release_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        item_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["QualityReleaseRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
       };
       /** @description Validation Error */
       422: {
