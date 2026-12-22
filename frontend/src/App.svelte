@@ -2,6 +2,7 @@
   import Activity from "./Activity.svelte";
   import Duplicates from "./Duplicates.svelte";
   import Home from "./Home.svelte";
+  import Quality from "./Quality.svelte";
   import StatusIndicator from "./StatusIndicator.svelte";
   import Trash from "./Trash.svelte";
   import WriteLog from "./WriteLog.svelte";
@@ -80,6 +81,11 @@
       href={ROUTE_HREF.duplicates}
       aria-current={route === "duplicates" ? "page" : undefined}>Duplicates</a
     >
+    <a
+      class="link"
+      href={ROUTE_HREF.quality}
+      aria-current={route === "quality" ? "page" : undefined}>Quality</a
+    >
     <a class="link" href={ROUTE_HREF.trash} aria-current={route === "trash" ? "page" : undefined}
       >Trash</a
     >
@@ -95,6 +101,8 @@
     <Activity {feed} />
   {:else if route === "duplicates"}
     <Duplicates />
+  {:else if route === "quality"}
+    <Quality />
   {:else if route === "trash"}
     <Trash />
   {:else if route === "writes"}
@@ -109,8 +117,9 @@
   header {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     justify-content: space-between;
-    gap: 1rem;
+    gap: 0.5rem 1rem;
     padding: 0.75rem 1rem;
     background: var(--header-bg);
     border-bottom: 1px solid var(--border);
@@ -119,13 +128,15 @@
   .name {
     color: inherit;
     font-weight: 600;
+    white-space: nowrap;
     text-decoration: none;
   }
 
   nav {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 1rem;
+    gap: 0.5rem 1rem;
   }
 
   .link {
