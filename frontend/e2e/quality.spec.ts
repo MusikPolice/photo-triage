@@ -126,3 +126,52 @@ test("a flagged video plays in place", async ({ page, request }) => {
     .toBeGreaterThan(0);
   expect(new URL(page.url()).pathname).toBe("/quality");
 });
+
+/** The count the page shows: "N left to review", or 0 for an empty queue. */
+async function leftToReview(page: Page): Promise<number> {
+  const left = page.getByText(/\d+ left to review/);
+  const empty = page.getByText("Nothing to review");
+  await expect(left.or(empty)).toBeVisible();
+  if (await empty.isVisible()) return 0;
+  return Number(/(\d+)/.exec(await left.innerText())?.[1]);
+}
+
+async function previewed(page: Page): Promise<number> {
+  const count = page.getByRole("region", { name: "Preview" }).getByText(/would be flagged/);
+  await expect(count).toBeVisible();
+  return Number(/(\d+)/.exec(await count.innerText())?.[1]);
+}
+
+test("the Tune panel previews a threshold, and Save and Reset change the queue", async ({
+  page,
+  request,
+}) => {
+  await waitUntilProcessed(request);
+  try {
+    await page.goto("/quality");
+    const before = await leftToReview(page);
+    expect(before).toBeGreaterThan(0);
+    await page.getByText("Tune", { exact: true }).click();
+    await expect.poll(() => previewed(page)).toBe(before);
+
+    // Flag only what's damaged: nothing scores below 0, nor is junk above 1.
+    await page.getByLabel("Quality below").fill("0");
+    await page.getByLabel("Junk above").fill("1");
+    await expect.poll(() => previewed(page)).toBeLessThan(before);
+    const strict = await previewed(page);
+    await expect(page.getByText(/\d+ left to review/)).toHaveText(
+      `${String(before)} left to review`,
+    );
+
+    await page.getByRole("button", { name: "Save" }).click();
+    await expect(page.getByText("Saved by anonymous.")).toBeVisible();
+    await expect.poll(() => leftToReview(page)).toBe(strict);
+
+    await page.getByRole("button", { name: "Reset" }).click();
+    await expect(page.getByText("Using the defaults from the environment.")).toBeVisible();
+    await expect.poll(() => leftToReview(page)).toBe(before);
+  } finally {
+    // The specs after this one see the defaults, pass or fail.
+    expect((await request.delete("/api/quality/settings")).ok()).toBe(true);
+  }
+});

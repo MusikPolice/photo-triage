@@ -20,7 +20,7 @@ export function thumbnailUrl(itemId: number, size: number): string {
 /** The Server-Sent Events stream of `Activity` (plan §7 "Live updates"). */
 export const EVENTS_URL = "/api/events";
 
-type Method = "GET" | "POST";
+type Method = "GET" | "POST" | "PUT" | "DELETE";
 
 export class ApiError extends Error {
   constructor(
@@ -60,6 +60,15 @@ export function postJson<T>(
   body?: unknown,
 ): Promise<T> {
   return request<T>("POST", path, fetchFn, body);
+}
+
+/** PUT `body` as JSON. */
+export function putJson<T>(path: string, body: unknown, fetchFn: typeof fetch = fetch): Promise<T> {
+  return request<T>("PUT", path, fetchFn, body);
+}
+
+export function deleteJson<T>(path: string, fetchFn: typeof fetch = fetch): Promise<T> {
+  return request<T>("DELETE", path, fetchFn);
 }
 
 export function getHealth(fetchFn: typeof fetch = fetch): Promise<Health> {

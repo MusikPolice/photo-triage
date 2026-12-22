@@ -1,7 +1,7 @@
 /** Reviewing flagged items (plan §6.8 "Review UI"): the next one, leased to this
  * page, the decision on it, and undoing the last decision. */
 
-import { postJson } from "./api";
+import { deleteJson, getJson, postJson, putJson } from "./api";
 import type { components } from "./api-types";
 import type { Locale } from "./format";
 
@@ -65,9 +65,14 @@ export function remainingSummary(remaining: number, { locale }: Locale = {}): st
   return `${new Intl.NumberFormat(locale).format(remaining)} left to review`;
 }
 
+/** A reason as a label: "Likely screenshot". */
+export function reasonLabel(reason: string): string {
+  return reason.charAt(0).toUpperCase() + reason.slice(1);
+}
+
 /** Each reason as a label: "Blurry", "Likely screenshot". */
 export function reasonLabels(quality: ItemQuality): string[] {
-  return quality.reasons.map((r) => r.charAt(0).toUpperCase() + r.slice(1));
+  return quality.reasons.map(reasonLabel);
 }
 
 /** A score as a percentage: "31%". */
@@ -122,4 +127,71 @@ export function shortcut(event: {
   if (key === "d" || key === "delete") return "delete";
   if (key === "u") return "undo";
   return null;
+}
+
+export type Tuning = components["schemas"]["Tuning"];
+export type QualitySettingsView = components["schemas"]["QualitySettingsView"];
+export type QualityPreview = components["schemas"]["QualityPreview"];
+
+/** The signals the composite weighs, in the order the panel shows them. */
+export const SIGNALS = ["blur", "exposure", "resolution", "aesthetic"] as const;
+export type Signal = (typeof SIGNALS)[number];
+
+/** Each weight's label in the Tune panel. */
+export const SIGNAL_LABELS: Record<Signal, string> = {
+  blur: "Sharpness",
+  exposure: "Exposure",
+  resolution: "Resolution",
+  aesthetic: "Aesthetic",
+};
+
+export function getQualitySettings(fetchFn: typeof fetch = fetch): Promise<QualitySettingsView> {
+  return getJson<QualitySettingsView>("/quality/settings", fetchFn);
+}
+
+export function saveQualitySettings(
+  tuning: Tuning,
+  fetchFn: typeof fetch = fetch,
+): Promise<QualitySettingsView> {
+  return putJson<QualitySettingsView>("/quality/settings", tuning, fetchFn);
+}
+
+export function resetQualitySettings(fetchFn: typeof fetch = fetch): Promise<QualitySettingsView> {
+  return deleteJson<QualitySettingsView>("/quality/settings", fetchFn);
+}
+
+/** How many items candidate values would flag, by reason, before they're saved. */
+export function getPreview(tuning: Tuning, fetchFn: typeof fetch = fetch): Promise<QualityPreview> {
+  const params = new URLSearchParams();
+  for (const signal of SIGNALS) params.set(signal, String(tuning.weights[signal]));
+  params.set("quality_threshold", String(tuning.quality_threshold));
+  params.set("junk_threshold", String(tuning.junk_threshold));
+  return getJson<QualityPreview>(`/quality/preview?${params.toString()}`, fetchFn);
+}
+
+/** Why candidate values can't be used, or null if they can: an item with no
+ * aesthetic score is scored on the other signals, so one of them must count. */
+export function tuningProblem(tuning: Tuning): string | null {
+  const { blur, exposure, resolution } = tuning.weights;
+  return blur > 0 || exposure > 0 || resolution > 0
+    ? null
+    : "Sharpness, exposure or resolution needs a weight above 0.";
+}
+
+export function sameTuning(a: Tuning, b: Tuning): boolean {
+  return (
+    SIGNALS.every((s) => a.weights[s] === b.weights[s]) &&
+    a.quality_threshold === b.quality_threshold &&
+    a.junk_threshold === b.junk_threshold
+  );
+}
+
+/** "142 would be flagged", "1 would be flagged". */
+export function previewSummary(flagged: number, { locale }: Locale = {}): string {
+  return `${new Intl.NumberFormat(locale).format(flagged)} would be flagged`;
+}
+
+/** A 0–1 value as the panel shows it: "0.35". */
+export function formatSetting(value: number): string {
+  return value.toFixed(2);
 }

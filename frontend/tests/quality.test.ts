@@ -2,6 +2,15 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   decideItem,
+  formatSetting,
+  getPreview,
+  previewSummary,
+  reasonLabel,
+  resetQualitySettings,
+  sameTuning,
+  saveQualitySettings,
+  tuningProblem,
+  type Tuning,
   getNextItem,
   reasonLabels,
   releaseItem,
@@ -155,4 +164,65 @@ it("releases an item with a beacon", async () => {
   const [url, data] = beacon.mock.calls[0] ?? [];
   expect(url).toBe("/api/quality/7/release");
   expect(JSON.parse((await data?.text()) ?? "")).toEqual({ reviewer: "token-0001" });
+});
+
+const DEFAULTS: Tuning = {
+  weights: { blur: 0.35, exposure: 0.2, resolution: 0.15, aesthetic: 0.3 },
+  quality_threshold: 0.35,
+  junk_threshold: 0.7,
+};
+
+describe("tuning", () => {
+  it("previews candidate values as query parameters", async () => {
+    const answer = { flagged: 3, reasons: [{ reason: "blurry", count: 3 }] };
+    const fetchFn = vi.fn<typeof fetch>(() => Promise.resolve(Response.json(answer)));
+    expect(await getPreview({ ...DEFAULTS, quality_threshold: 0.5 }, fetchFn)).toEqual(answer);
+    const url = new URL(fetchFn.mock.calls[0]?.[0] as string, "http://x");
+    expect(url.pathname).toBe("/api/quality/preview");
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      blur: "0.35",
+      exposure: "0.2",
+      resolution: "0.15",
+      aesthetic: "0.3",
+      quality_threshold: "0.5",
+      junk_threshold: "0.7",
+    });
+  });
+
+  it("saves with PUT and resets with DELETE", async () => {
+    const view = { in_force: DEFAULTS, defaults: DEFAULTS, saved_by: null, saved_at: null };
+    const fetchFn = vi.fn<typeof fetch>(() => Promise.resolve(Response.json(view)));
+    await saveQualitySettings(DEFAULTS, fetchFn);
+    await resetQualitySettings(fetchFn);
+    const [saveUrl, save] = fetchFn.mock.calls[0] ?? [];
+    const [resetUrl, reset] = fetchFn.mock.calls[1] ?? [];
+    expect([saveUrl, save?.method, JSON.parse(save?.body as string)]).toEqual([
+      "/api/quality/settings",
+      "PUT",
+      DEFAULTS,
+    ]);
+    expect([resetUrl, reset?.method]).toEqual(["/api/quality/settings", "DELETE"]);
+  });
+
+  it("needs a weight above 0 on a signal other than aesthetic", () => {
+    expect(tuningProblem(DEFAULTS)).toBeNull();
+    const weights = { blur: 0, exposure: 0, resolution: 0, aesthetic: 1 };
+    expect(tuningProblem({ ...DEFAULTS, weights })).toMatch(/needs a weight above 0/);
+    expect(tuningProblem({ ...DEFAULTS, weights: { ...weights, resolution: 0.05 } })).toBeNull();
+  });
+
+  it("tells changed values from saved ones", () => {
+    expect(sameTuning(DEFAULTS, structuredClone(DEFAULTS))).toBe(true);
+    expect(sameTuning(DEFAULTS, { ...DEFAULTS, junk_threshold: 0.71 })).toBe(false);
+    const weights = { ...DEFAULTS.weights, aesthetic: 0 };
+    expect(sameTuning(DEFAULTS, { ...DEFAULTS, weights })).toBe(false);
+  });
+
+  it("words the preview and the values", () => {
+    expect(previewSummary(142, { locale: "en" })).toBe("142 would be flagged");
+    expect(previewSummary(1, { locale: "en" })).toBe("1 would be flagged");
+    expect(reasonLabel("likely receipt")).toBe("Likely receipt");
+    expect(formatSetting(0.35)).toBe("0.35");
+    expect(formatSetting(1)).toBe("1.00");
+  });
 });
