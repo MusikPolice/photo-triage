@@ -127,7 +127,12 @@ audit:
     set -euo pipefail
     req="$(mktemp)"; trap 'rm -f "$req"' EXIT
     uv export --locked --no-dev --no-group export --no-emit-project --format requirements-txt -o "$req" >/dev/null
-    uv run --no-sync pip-audit --disable-pip --require-hashes -r "$req"
+    # Ignored advisories (dev-environment §8): each has no fixed release and is in
+    # code photo-triage never calls. Remove each one when its fix ships.
+    # - GHSA-rr9w-vmjp-9cg9 (Pillow <= 13.0.0): ImageMath integer divide/modulo
+    #   of INT32_MIN by -1 crashes. We don't use ImageMath. (#186)
+    uv run --no-sync pip-audit --disable-pip --require-hashes -r "$req" \
+        --ignore-vuln GHSA-rr9w-vmjp-9cg9
     # The frontend's runtime dependencies (deck.gl), from its lockfile: high and critical
     cd ../frontend && pnpm audit --prod --audit-level high
 
