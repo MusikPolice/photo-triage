@@ -7,6 +7,7 @@ import {
   formatPercent,
   formatTime,
   formatEta,
+  libraryEta,
   formatRate,
   formatSpan,
   formatWhen,
@@ -334,5 +335,21 @@ describe("groupStages", () => {
 
   it("calls everything idle when nothing is queued", () => {
     expect(groupStages([stage()]).working).toEqual([]);
+  });
+});
+
+describe("libraryEta", () => {
+  it("words the estimate for all the queued work", () => {
+    const eta = { eta_at: "2026-10-07T21:00:00Z", eta_windows: null, eta_is_minimum: false };
+    expect(libraryEta(eta, NOW, TORONTO)).toBe("All queued work: ~3 h left");
+    const windows = { eta_at: "2026-10-30T08:00:00Z", eta_windows: 23, eta_is_minimum: true };
+    expect(libraryEta(windows, NOW, TORONTO)).toBe(
+      "All queued work: ~23+ working windows, done after Oct 30 04:00",
+    );
+  });
+
+  it("is null without one", () => {
+    expect(libraryEta(null, NOW, TORONTO)).toBeNull();
+    expect(libraryEta(undefined, NOW, TORONTO)).toBeNull();
   });
 });

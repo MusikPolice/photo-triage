@@ -326,6 +326,7 @@ async def test_the_openapi_schema_describes_the_responses(client: AsyncClient) -
         "stages",
         "layout_version",
         "atlas_version",
+        "library_eta",
     }
     assert set(components["WorkerActivity"]["properties"]) == {
         "status",
@@ -672,10 +673,13 @@ async def test_a_held_stage_shows_throughput_but_no_eta(
     _stats(migrated, Stage.CLIP, START.replace(hour=11), 60, 60)
     _add_jobs(migrated, Stage.CLIP, pending=10)
 
-    clip = _stages((await client.get("/api/activity")).json())["clip"]
+    body = (await client.get("/api/activity")).json()
+    clip = _stages(body)["clip"]
 
     assert clip["throughput_per_min"] == pytest.approx(60.0)
     assert (clip["eta_at"], clip["eta_windows"]) == (None, None)
+    if hold != "stage paused":
+        assert body["library_eta"] is None
 
 
 async def test_batch_stages_get_no_throughput_or_eta(client: AsyncClient, migrated: Engine) -> None:
@@ -778,3 +782,22 @@ async def test_a_stage_waits_for_the_work_queued_ahead_of_it(
     assert stages["scan"]["eta_at"] == "2026-10-05T12:02:00Z"
     assert stages["clip"]["eta_at"] == "2026-10-05T12:03:00Z"
     assert stages["clip"]["eta_is_minimum"] is False
+
+
+async def test_the_library_estimate_covers_every_stage_s_queued_work(
+    client: AsyncClient, migrated: Engine
+) -> None:
+    _beat(migrated, START)
+    _stats(migrated, Stage.SCAN, START.replace(hour=11), 60, 60)  # 60/min
+    _stats(migrated, Stage.CLIP, START.replace(hour=11), 30, 60)  # 30/min
+    _add_jobs(migrated, Stage.SCAN, pending=120)  # 2 min
+    _add_jobs(migrated, Stage.CLIP, pending=30)  # 1 min
+    _add_jobs(migrated, Stage.QUALITY, pending=10)  # no pace yet
+
+    body = (await client.get("/api/activity")).json()
+
+    assert body["library_eta"] == {
+        "eta_at": "2026-10-05T12:03:00Z",
+        "eta_windows": None,
+        "eta_is_minimum": True,
+    }

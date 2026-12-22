@@ -104,10 +104,25 @@ class StageActivity(BaseModel):
     or the next during quiet hours). None without quiet hours."""
 
 
+class LibraryEta(BaseModel):
+    """When the worker will be through all the work queued now, every stage's
+    (plan §7): the stages share one worker, so each one's ETA alone understates it."""
+
+    eta_at: AwareDatetime
+    """Counting only the time outside quiet hours."""
+    eta_windows: int | None = None
+    """With quiet hours, how many working windows the work spans. None without."""
+    eta_is_minimum: bool = False
+    """A stage with work has no throughput yet, so its work isn't counted."""
+
+
 class Activity(BaseModel):
     worker: WorkerActivity
     stages: list[StageActivity]
     """In priority order."""
+    library_eta: LibraryEta | None = None
+    """None with nothing timed left, no throughput for any of it, or the worker
+    paused or stopped."""
     layout_version: int | None
     """The current map layout's version (`GET /api/map/points`), or None before the
     first fit. Open maps reload their points when it changes."""
@@ -246,6 +261,7 @@ def read_activity(
             )
             for row in rows
         ],
+        library_eta=None if held else library_eta(settings, now, ahead),
     )
 
 
@@ -295,6 +311,24 @@ def work_ahead(
                 minutes += _left(other) / rate
         ahead[row.stage] = (minutes, minimum)
     return ahead
+
+
+def library_eta(
+    settings: Settings, now: dt.datetime, ahead: dict[str, tuple[float, bool]]
+) -> LibraryEta | None:
+    """When all the queued work is done: the work ahead of the last stage to finish
+    (`work_ahead`), which is every timed stage's work left over its throughput,
+    through quiet hours. None if none of it can be timed."""
+    if not ahead:
+        return None
+    last = max(ahead, key=lambda stage: PRIORITY[Stage(stage)])
+    minutes, minimum = ahead[last]
+    if minutes == 0:
+        return None
+    eta = finish_at(now, dt.timedelta(minutes=minutes), settings.worker_quiet_hours, settings.tz)
+    if eta is None:
+        return None
+    return LibraryEta(eta_at=eta.done_at, eta_windows=eta.windows, eta_is_minimum=minimum)
 
 
 def _left(row: StageActivity) -> int:

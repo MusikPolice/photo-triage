@@ -288,6 +288,8 @@ The initial processing of a large library will take **weeks** (LLM tagging possi
 - last run / next scheduled run for batch jobs (layout re-fit, duplicate grouping, nightly scan)
 - per-stage pause/resume
 
+Above the rows, one estimate of when the worker will be through **all the work queued now**, across every stage, counted the same way against quiet hours. The stages share one worker, so each stage's own ETA counts the work queued ahead of it, and this one sums every stage's remaining items at its throughput. A stage with no throughput yet isn't counted, and the estimate says it's a minimum.
+
 **Library coverage summary.** "What can I do yet?" in plain terms: e.g. "Map & search: 100% · Faces detected: 64% · Tagged: 8% · Duplicates reviewed: 12 of 140 groups".
 
 **History.** A daily chart of items processed per stage (so you can see whether overnight runs happened and how fast they went), stored in a small `job_stats` table. It holds one row per stage per UTC hour, and the browser groups the hours into the viewer's local days, so an overnight run isn't split at UTC midnight and the server needs no timezone setting.
