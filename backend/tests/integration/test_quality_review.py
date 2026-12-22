@@ -391,3 +391,135 @@ def test_the_queue_s_queries_use_indexes(migrated: Engine) -> None:
         ), signals
         lease = plan("SELECT * FROM quality_leases WHERE expires_at > '2026-01-01'")
         assert "SCAN quality_leases" in lease  # a handful of rows: one per reviewer
+
+
+# --- Tuning the weights and thresholds -----------------------------------------------
+
+DEFAULTS = {
+    "weights": {"blur": 0.35, "exposure": 0.2, "resolution": 0.15, "aesthetic": 0.3},
+    "quality_threshold": 0.35,
+    "junk_threshold": 0.7,
+}
+STRICT = {**DEFAULTS, "quality_threshold": 0.9}
+
+
+async def test_the_settings_are_the_defaults_until_saved(
+    client: AsyncClient, migrated: Engine
+) -> None:
+    response = await client.get("/api/quality/settings")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "in_force": DEFAULTS,
+        "defaults": DEFAULTS,
+        "saved_by": None,
+        "saved_at": None,
+    }
+
+
+async def test_saved_settings_are_in_force_with_the_actor_and_reset_goes_back(
+    client: AsyncClient, migrated: Engine, clock: Clock
+) -> None:
+    saved = await client.put("/api/quality/settings", json=STRICT)
+
+    assert saved.status_code == 200, saved.text
+    assert saved.json() == {
+        "in_force": STRICT,
+        "defaults": DEFAULTS,
+        "saved_by": "anonymous",
+        "saved_at": "2026-11-29T12:00:00Z",
+    }
+    assert (await client.get("/api/quality/settings")).json()["in_force"] == STRICT
+
+    reset = await client.delete("/api/quality/settings")
+
+    assert reset.status_code == 200
+    assert reset.json()["in_force"] == DEFAULTS
+    assert reset.json()["saved_by"] is None
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"quality_threshold": 1.5},
+        {"junk_threshold": -0.1},
+        {"weights": {"blur": -1, "exposure": 0.2, "resolution": 0.15, "aesthetic": 0.3}},
+        {"weights": {"blur": 0, "exposure": 0, "resolution": 0, "aesthetic": 1}},
+        {"weights": {"blur": 0.35, "exposure": 0.2, "resolution": 0.15}},
+    ],
+)
+async def test_invalid_settings_are_refused(
+    client: AsyncClient, migrated: Engine, change: dict[str, Any]
+) -> None:
+    response = await client.put("/api/quality/settings", json={**DEFAULTS, **change})
+
+    assert response.status_code == 422
+    assert (await client.get("/api/quality/settings")).json()["saved_by"] is None
+
+
+async def test_after_a_save_the_queue_and_the_item_api_flag_by_the_saved_values(
+    client: AsyncClient, lib: Library, clock: Clock
+) -> None:
+    middling = lib.add(blur=0.5, aesthetic=0.4)  # a composite of 0.64
+    assert (await next_item(client))["remaining"] == 0
+
+    await client.put("/api/quality/settings", json=STRICT)
+
+    found = await next_item(client)
+    assert found["remaining"] == 1
+    assert found["item"]["id"] == middling
+    item = (await client.get(f"/api/items/{middling}")).json()
+    assert item["quality"]["flagged"] is True
+    assert item["quality"]["reasons"] == ["low aesthetic score"]
+
+    await client.delete("/api/quality/settings")
+
+    assert (await next_item(client))["remaining"] == 0
+    assert (await client.get(f"/api/items/{middling}")).json()["quality"]["flagged"] is False
+
+
+def preview_query(tuning: dict[str, Any]) -> dict[str, Any]:
+    return {
+        **tuning["weights"],
+        "quality_threshold": tuning["quality_threshold"],
+        "junk_threshold": tuning["junk_threshold"],
+    }
+
+
+async def test_the_preview_counts_what_candidate_values_would_flag_by_reason(
+    client: AsyncClient, lib: Library, clock: Clock
+) -> None:
+    lib.add({})  # a composite of 0.87: flagged only by the strict values
+    lib.add(blur=0.5, aesthetic=0.4)  # 0.64: the same
+    lib.add(junk_score=0.99, junk_label="receipt")
+    lib.add(junk_score=0.95, junk_label="receipt", blur=0.1)
+    lib.add(junk_score=0.99, junk_label="screenshot")
+    lib.add(damaged=True)  # not scored yet: kept, so it isn't counted
+    await decide(client, (await next_item(client))["item"]["id"], "keep")
+
+    default = await client.get("/api/quality/preview", params=preview_query(DEFAULTS))
+    strict = await client.get("/api/quality/preview", params=preview_query(STRICT))
+
+    assert default.status_code == 200, default.text
+    assert default.json() == {
+        "flagged": 3,
+        "reasons": [
+            {"reason": "likely receipt", "count": 2},
+            {"reason": "likely screenshot", "count": 1},
+            {"reason": "blurry", "count": 1},
+        ],
+    }
+    assert strict.json()["flagged"] == 5
+    assert {"reason": "low aesthetic score", "count": 1} in strict.json()["reasons"]
+    # Nothing was saved.
+    assert (await client.get("/api/quality/settings")).json()["saved_by"] is None
+
+
+async def test_the_preview_refuses_invalid_values(client: AsyncClient, migrated: Engine) -> None:
+    zero = {**DEFAULTS, "weights": {"blur": 0, "exposure": 0, "resolution": 0, "aesthetic": 1}}
+    response = await client.get("/api/quality/preview", params=preview_query(zero))
+    assert response.status_code == 422
+    response = await client.get(
+        "/api/quality/preview", params={**preview_query(DEFAULTS), "quality_threshold": 2}
+    )
+    assert response.status_code == 422

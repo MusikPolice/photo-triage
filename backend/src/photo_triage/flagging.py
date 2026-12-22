@@ -5,7 +5,8 @@ Both are worked out when they're read, from the signals the `quality` stage stor
 threshold needs no run over the library.
 
 - **The composite** is the weighted mean of the signals an item has, by
-  `QUALITY_WEIGHTS`. An item with no aesthetic score is scored on the others.
+  the weights in force (`QUALITY_WEIGHTS`, or those saved from the Quality page:
+  `photo_triage.tuning`). An item with no aesthetic score is scored on the others.
 - **Flagged:** the composite is below `QUALITY_THRESHOLD`, or the junk score is
   above `JUNK_THRESHOLD`, or the photo is damaged (plan §6.1), whatever its scores.
 - **The reasons** a flagged item shows, in this order:
@@ -48,8 +49,9 @@ class QualityRules:
 
 
 def quality_rules(settings: Settings) -> QualityRules:
-    """The weights and thresholds in force: `QUALITY_WEIGHTS`, `QUALITY_THRESHOLD`
-    and `JUNK_THRESHOLD`."""
+    """The environment's weights and thresholds: `QUALITY_WEIGHTS`,
+    `QUALITY_THRESHOLD` and `JUNK_THRESHOLD`. They're the defaults; values saved
+    from the Quality page replace them (`photo_triage.tuning.rules_in_force`)."""
     return QualityRules(
         weights=dict(settings.quality_weights),
         quality_threshold=settings.quality_threshold,
@@ -102,7 +104,19 @@ class Judged:
     """By row, for the flagged rows only."""
 
 
-def judge_columns(columns: Columns, rules: QualityRules) -> Judged:
+@dataclass(frozen=True)
+class _Masks:
+    composite: NDArray[np.float64]
+    flagged: NDArray[np.bool_]
+    junk: NDArray[np.bool_]
+    blurry: NDArray[np.bool_]
+    overexposed: NDArray[np.bool_]
+    underexposed: NDArray[np.bool_]
+    low: dict[str, NDArray[np.bool_]]
+    """By signal: below `REASON_BELOW`."""
+
+
+def _masks(columns: Columns, rules: QualityRules) -> _Masks:
     signals = {name: getattr(columns, name) for name in QUALITY_SIGNALS}
     total = np.zeros_like(columns.blur)
     weight = np.zeros_like(columns.blur)
@@ -113,7 +127,10 @@ def judge_columns(columns: Columns, rules: QualityRules) -> Judged:
         present = ~np.isnan(values)
         total += np.where(present, values, 0.0) * w
         weight += present * w
-    composite = total / weight  # QUALITY_WEIGHTS makes the weight above 0
+    # QUALITY_WEIGHTS makes the weight above 0 for a scored item; a damaged one not
+    # scored yet has none, and no composite (NaN).
+    with np.errstate(invalid="ignore"):
+        composite = total / weight
 
     junk = np.nan_to_num(columns.junk_score, nan=0.0) > rules.junk_threshold
     flagged = (composite < rules.quality_threshold) | junk | columns.damaged
@@ -123,25 +140,66 @@ def judge_columns(columns: Columns, rules: QualityRules) -> Judged:
     underexposed = low["exposure"] & dark
     overexposed = low["exposure"] & ~dark
     blurry = low["blur"] & ~underexposed
+    return _Masks(composite, flagged, junk, blurry, overexposed, underexposed, low)
 
+
+def judge_columns(columns: Columns, rules: QualityRules) -> Judged:
+    m = _masks(columns, rules)
     reasons: dict[int, tuple[str, ...]] = {}
-    for row in np.flatnonzero(flagged).tolist():
+    for row in np.flatnonzero(m.flagged).tolist():
         found: list[str] = []
         if columns.damaged[row]:
             found.append("damaged")
-        if junk[row]:
+        if m.junk[row]:
             found.append(f"likely {columns.junk_label[row]}")
-        if blurry[row]:
+        if m.blurry[row]:
             found.append(SIGNAL_REASONS["blur"])
-        if overexposed[row]:
+        if m.overexposed[row]:
             found.append("overexposed")
-        if underexposed[row]:
+        if m.underexposed[row]:
             found.append("underexposed")
         for name in ("resolution", "aesthetic"):
-            if low[name][row]:
+            if m.low[name][row]:
                 found.append(SIGNAL_REASONS[name])
         reasons[row] = tuple(found)
-    return Judged(composite, flagged, reasons)
+    return Judged(m.composite, m.flagged, reasons)
+
+
+@dataclass(frozen=True)
+class Counted:
+    flagged: int
+    reasons: dict[str, int]
+    """How many flagged items give each reason, in the order reasons are shown. An
+    item counts once for each of its reasons."""
+
+
+def count_reasons(columns: Columns, rules: QualityRules) -> Counted:
+    """How many items are flagged, and by each reason: what `judge_columns` would
+    say, summed, without a reason list for each item."""
+    m = _masks(columns, rules)
+    f = m.flagged
+    counts: dict[str, int] = {}
+
+    def add(reason: str, mask: NDArray[np.bool_]) -> None:
+        n = int(np.count_nonzero(mask & f))
+        if n:
+            counts[reason] = counts.get(reason, 0) + n
+
+    add("damaged", columns.damaged)
+    junk_rows = np.flatnonzero(m.junk & f)
+    if len(junk_rows):
+        labels = np.array([str(columns.junk_label[i]) for i in junk_rows.tolist()])
+        kinds, numbers = np.unique(labels, return_counts=True)
+        for kind, n in sorted(
+            zip(kinds.tolist(), numbers.tolist(), strict=True), key=lambda kn: (-kn[1], kn[0])
+        ):
+            counts[f"likely {kind}"] = int(n)
+    add(SIGNAL_REASONS["blur"], m.blurry)
+    add("overexposed", m.overexposed)
+    add("underexposed", m.underexposed)
+    for name in ("resolution", "aesthetic"):
+        add(SIGNAL_REASONS[name], m.low[name])
+    return Counted(int(np.count_nonzero(f)), counts)
 
 
 def judge(scores: Scores | None, damaged: bool, rules: QualityRules) -> Verdict:
