@@ -266,15 +266,13 @@ def build_runners(
 
     def run_duplicates(job: Job) -> None:
         # Here, not at the top, like layout: it imports NumPy.
-        from photo_triage.flagging import quality_rules
         from photo_triage.pipeline import duplicates
+        from photo_triage.tuning import rules_in_force
 
+        with sessions() as session:
+            rules = rules_in_force(session, settings)
         duplicates.group(
-            sessions,
-            settings.clip_model,
-            settings.duplicate_similarity_threshold,
-            quality_rules(settings),
-            clock(),
+            sessions, settings.clip_model, settings.duplicate_similarity_threshold, rules, clock()
         )
 
     def run_purge(job: Job) -> None:

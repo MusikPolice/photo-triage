@@ -7,13 +7,13 @@ more items become groups. The similarities are computed a block of rows at a tim
 against the rows after them, so memory stays at `BLOCK_ROWS` by N floats.
 
 Within a group, members are ranked for a keeper, best first: the highest composite
-quality score (`photo_triage.flagging`, by `QUALITY_WEIGHTS`), with members not
-scored yet after those that are; then most pixels, then the largest file, then the
-earliest capture date (undated last), then the lowest id. The composite is worked
-out at each grouping, so a group is re-ranked at the next grouping after its
-members are re-scored or the weights change. Re-ranking changes only which member
-is recommended: a resolved group keeps its status, and its decisions stay in
-`reviews`.
+quality score (`photo_triage.flagging`, by the weights in force,
+`photo_triage.tuning`), with members not scored yet after those that are; then
+most pixels, then the largest file, then the earliest capture date (undated last),
+then the lowest id. The composite is worked out at each grouping, so a group is
+re-ranked at the next grouping after its members are re-scored or the weights
+change. Re-ranking changes only which member is recommended: a resolved group
+keeps its status, and its decisions stay in `reviews`.
 
 Grouping again keeps decisions. A component takes over the oldest existing group
 it shares an item with, keeping its id. That group keeps its status, resolved or
