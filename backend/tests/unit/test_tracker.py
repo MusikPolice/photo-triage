@@ -1,8 +1,10 @@
 """Tests for the parsing and validation in scripts/tracker.py (no GitHub calls)."""
 
+import argparse
 import importlib.util
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -218,10 +220,71 @@ def test_draft_dependencies() -> None:
     text = VALID + "\n## Depends on\n- draft:01-schema\n- #5\n"
     draft = tracker.parse_draft(text)
     assert tracker.validate_draft(draft, PHASES, DOCS) == []
-    assert tracker.draft_dependencies(draft.body) == ["01-schema"]
     assert tracker.dependencies(draft.body) == [5]
     resolved = tracker.resolve_drafts(draft.body, {"01-schema": 21})
     assert tracker.dependencies(resolved) == [21, 5]
+    # A reference ending a sentence keeps its full stop.
+    assert tracker.resolve_drafts("See draft:01-schema.", {"01-schema": 21}) == "See #21."
+    assert tracker.resolve_drafts("draft:v1.2-x", {"v1.2-x": 3}) == "#3"
+
+
+@pytest.mark.parametrize(
+    ("line", "title"),
+    [
+        ('title: "`just shot` waits for clicks"', "`just shot` waits for clicks"),
+        ("title: '`TZ` warning'", "`TZ` warning"),
+        ("title: 'It''s quoted'", "It's quoted"),
+        ('title: "Unbalanced', '"Unbalanced'),
+        ("title: Plain title", "Plain title"),
+    ],
+)
+def test_quoted_front_matter_values_lose_their_quotes(line: str, title: str) -> None:
+    text = VALID.replace("title: Job queue with priorities and pause/resume", line)
+    assert tracker.parse_draft(text).title == title
+
+
+def _with_body(extra: str) -> Any:
+    return tracker.parse_draft(VALID + extra)
+
+
+def test_draft_references_must_point_to_an_earlier_draft() -> None:
+    first = _with_body("")
+    # Anywhere in the body, not only under "Depends on".
+    backward = _with_body("\n## Approach\nBuilt on draft:01-schema's tables.\n")
+    forward = _with_body("\n## Approach\nDraft:03-ui uses this; see draft:03-ui.\n")
+    unknown = _with_body("\n## Depends on\n- draft:99-missing\n")
+    drafts = [("01-schema", first), ("02-queue", backward), ("02b-api", forward)]
+
+    assert tracker.draft_order_problems([*drafts, ("03-ui", first)]) == [
+        ("02b-api", "names draft:03-ui, which isn't an earlier draft in this run"),
+    ]
+    assert tracker.draft_order_problems([("04-x", unknown)]) == [
+        ("04-x", "names draft:99-missing, which isn't an earlier draft in this run"),
+    ]
+    assert tracker.draft_order_problems(drafts[:2]) == []
+
+
+def test_new_dry_run_rejects_a_forward_reference_before_asking_github(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    first = tmp_path / "01-a.md"
+    first.write_text(VALID.replace("Job queue", "Queue A") + "\nSee draft:02-b.\n")
+    second = tmp_path / "02-b.md"
+    second.write_text(VALID.replace("Job queue", "Queue B"))
+    monkeypatch.setattr(tracker, "load_phases", lambda: PHASES)
+    monkeypatch.setattr(tracker, "DOCS", {})
+    monkeypatch.setattr(tracker, "validate_draft", lambda *_: [])
+
+    def no_github(*_args: object) -> object:
+        raise AssertionError("asked GitHub")
+
+    monkeypatch.setattr(tracker, "gh_json", no_github)
+    args = argparse.Namespace(drafts=[str(first), str(second)], dry_run=True)
+
+    with pytest.raises(SystemExit):
+        tracker.cmd_new(args)
+
+    assert f"{first}: names draft:02-b, which isn't an earlier draft" in capsys.readouterr().err
 
 
 def test_optional_sections_and_bug_label() -> None:
