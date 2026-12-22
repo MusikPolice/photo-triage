@@ -78,3 +78,22 @@ def test_the_keeper_has_the_most_pixels_then_bytes_then_the_earliest_date() -> N
     ]
 
     assert [i.id for i in duplicates.rank(items)] == [4, 3, 5, 6, 2, 1, 7]
+
+
+def test_the_keeper_has_the_best_quality_score_first() -> None:
+    items = [
+        _item(1, 4000, 3000, 9_000, "2020-01-01"),  # most pixels, not scored
+        _item(2, 100, 100, 1_000, "2021-01-01"),  # the best score
+        _item(3, 200, 200, 1_000, "2021-01-01"),  # a worse score
+        _item(4, 300, 300, 1_000, "2021-01-01"),  # as good as 3: more pixels first
+        _item(5, 300, 300, 1_000, "2021-01-01"),  # tie on all but id
+    ]
+    composite = {2: 0.9, 3: 0.4, 4: 0.4, 5: 0.4}
+
+    assert [i.id for i in duplicates.rank(items, composite)] == [2, 4, 5, 3, 1]
+
+
+def test_without_scores_the_keeper_is_ranked_as_before() -> None:
+    items = [_item(1, 100, 100, 9_000, None), _item(2, 200, 100, 1_000, None)]
+
+    assert [i.id for i in duplicates.rank(items, {})] == [2, 1]

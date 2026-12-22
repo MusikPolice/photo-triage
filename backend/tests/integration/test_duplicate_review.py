@@ -30,8 +30,15 @@ from photo_triage.db.models import (
     TrashEntry,
 )
 from photo_triage.files import ExifTool
+from photo_triage.flagging import QualityRules
 from photo_triage.pipeline import duplicates, metadata, writeback
 from photo_triage.settings import Settings
+
+RULES = QualityRules(
+    weights={"blur": 0.35, "exposure": 0.2, "resolution": 0.15, "aesthetic": 0.3},
+    quality_threshold=0.35,
+    junk_threshold=0.7,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -319,7 +326,7 @@ def test_a_group_already_marked_kept_starts_resolved(lib: Library, migrated: Eng
             assert item is not None
             item.reviewed = [duplicates.REVIEWED_MARKER]
 
-    duplicates.group(sessionmaker(migrated), lib.model, 0.95, NOW)
+    duplicates.group(sessionmaker(migrated), lib.model, 0.95, RULES, NOW)
 
     with Session(migrated) as session:
         found = {

@@ -6,9 +6,14 @@ Every pair of active items whose embeddings' cosine similarity is at least
 more items become groups. The similarities are computed a block of rows at a time
 against the rows after them, so memory stays at `BLOCK_ROWS` by N floats.
 
-Within a group, members are ranked for a keeper, best first: most pixels, then the
-largest file, then the earliest capture date (undated last), then the lowest id.
-Phase 5 ranks by quality score instead.
+Within a group, members are ranked for a keeper, best first: the highest composite
+quality score (`photo_triage.flagging`, by `QUALITY_WEIGHTS`), with members not
+scored yet after those that are; then most pixels, then the largest file, then the
+earliest capture date (undated last), then the lowest id. The composite is worked
+out at each grouping, so a group is re-ranked at the next grouping after its
+members are re-scored or the weights change. Re-ranking changes only which member
+is recommended: a resolved group keeps its status, and its decisions stay in
+`reviews`.
 
 Grouping again keeps decisions. A component takes over the oldest existing group
 it shares an item with, keeping its id. That group keeps its status, resolved or
@@ -24,7 +29,7 @@ were kept together before, and the marker outlived the database that said so.
 
 import datetime as dt
 import logging
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -32,7 +37,8 @@ import sqlalchemy as sa
 from numpy.typing import NDArray
 from sqlalchemy.orm import Session, sessionmaker
 
-from photo_triage.db.models import DuplicateGroup, DuplicateMember, GroupStatus, Item
+from photo_triage.db.models import DuplicateGroup, DuplicateMember, GroupStatus, Item, Quality
+from photo_triage.flagging import QualityRules, Scores, composites
 from photo_triage.pipeline.embed import from_blob
 from photo_triage.worker.layout_schedule import embedded_items
 
@@ -91,19 +97,34 @@ def components(count: int, pairs: Iterable[tuple[int, int]]) -> list[list[int]]:
     return [members for members in groups.values() if len(members) > 1]
 
 
-def rank(items: Sequence[Item]) -> list[Item]:
-    """`items`, best keeper first (see the module docstring)."""
+def rank(items: Sequence[Item], composite: Mapping[int, float] | None = None) -> list[Item]:
+    """`items`, best keeper first (see the module docstring). `composite` is each
+    scored item's composite quality score, by id."""
+    scores = composite or {}
 
-    def key(item: Item) -> tuple[int, int, int, dt.datetime, int]:
+    def key(item: Item) -> tuple[bool, float, int, int, bool, dt.datetime, int]:
+        score = scores.get(item.id)
         pixels = (item.width or 0) * (item.height or 0)
         taken = item.taken_at_local
-        return (-pixels, -item.file_size_bytes, taken is None, taken or dt.datetime.min, item.id)
+        return (
+            score is None,
+            -(score or 0.0),
+            -pixels,
+            -item.file_size_bytes,
+            taken is None,
+            taken or dt.datetime.min,
+            item.id,
+        )
 
     return sorted(items, key=key)
 
 
 def group(
-    sessions: sessionmaker[Session], model: str, threshold: float, now: dt.datetime
+    sessions: sessionmaker[Session],
+    model: str,
+    threshold: float,
+    rules: QualityRules,
+    now: dt.datetime,
 ) -> Grouping:
     """Group the active items embedded with `model`, and store the groups."""
     with sessions() as session:
@@ -121,7 +142,7 @@ def group(
         for members in components(len(ids), map(tuple, pairs.tolist()))  # pyright: ignore[reportArgumentType]
     ]
     with sessions.begin() as session:
-        result = _store(session, found, now)
+        result = _store(session, found, rules, now)
     logger.info(
         "Grouped duplicates at %.3f: %d pairs, %d groups (%d pending) of %d items",
         threshold,
@@ -133,7 +154,9 @@ def group(
     return result
 
 
-def _store(session: Session, found: list[list[int]], now: dt.datetime) -> Grouping:
+def _store(
+    session: Session, found: list[list[int]], rules: QualityRules, now: dt.datetime
+) -> Grouping:
     existing: dict[int, DuplicateGroup] = {
         g.id: g for g in session.scalars(sa.select(DuplicateGroup))
     }
@@ -150,6 +173,22 @@ def _store(session: Session, found: list[list[int]], now: dt.datetime) -> Groupi
         for chunk in _chunks([i for c in found for i in c], 500)
         for i in session.scalars(sa.select(Item).where(Item.id.in_(chunk)))
     }
+    scores = composites(
+        {
+            q.item_id: Scores(
+                blur=q.blur,
+                exposure=q.exposure,
+                resolution=q.resolution,
+                mean_brightness=q.mean_brightness,
+                aesthetic=q.aesthetic,
+                junk_label=q.junk_label,
+                junk_score=q.junk_score,
+            )
+            for chunk in _chunks(list(items), 500)
+            for q in session.scalars(sa.select(Quality).where(Quality.item_id.in_(chunk)))
+        },
+        rules,
+    )
     kept: set[int] = set()
     for component in found:
         overlapping = sorted({g for i in component for g in group_of.get(i, [])} - kept)
@@ -167,9 +206,9 @@ def _store(session: Session, found: list[list[int]], now: dt.datetime) -> Groupi
                     sa.delete(DuplicateMember).where(DuplicateMember.group_id == group.id)
                 )
                 session.flush()
-                _add_members(session, group.id, component, items)
+                _add_members(session, group.id, component, items, scores)
             else:
-                _rerank(session, group.id, component, items)
+                _rerank(session, group.id, component, items, scores)
         else:
             kept_before = all(REVIEWED_MARKER in (items[i].reviewed or []) for i in component)
             status = GroupStatus.RESOLVED if kept_before else GroupStatus.PENDING
@@ -179,7 +218,7 @@ def _store(session: Session, found: list[list[int]], now: dt.datetime) -> Groupi
             session.add(group)
             session.flush()
             existing[group.id] = group
-            _add_members(session, group.id, component, items)
+            _add_members(session, group.id, component, items, scores)
         kept.add(group.id)
     for group_id, group in list(existing.items()):
         if group_id not in kept and group.status != GroupStatus.RESOLVED:
@@ -191,16 +230,26 @@ def _store(session: Session, found: list[list[int]], now: dt.datetime) -> Groupi
 
 
 def _add_members(
-    session: Session, group_id: int, component: list[int], items: dict[int, Item]
+    session: Session,
+    group_id: int,
+    component: list[int],
+    items: dict[int, Item],
+    scores: Mapping[int, float],
 ) -> None:
     session.add_all(
         DuplicateMember(group_id=group_id, item_id=item.id, rank=n)
-        for n, item in enumerate(rank([items[i] for i in component]))
+        for n, item in enumerate(rank([items[i] for i in component], scores))
     )
 
 
-def _rerank(session: Session, group_id: int, component: list[int], items: dict[int, Item]) -> None:
-    for n, item in enumerate(rank([items[i] for i in component])):
+def _rerank(
+    session: Session,
+    group_id: int,
+    component: list[int],
+    items: dict[int, Item],
+    scores: Mapping[int, float],
+) -> None:
+    for n, item in enumerate(rank([items[i] for i in component], scores)):
         member = session.get(DuplicateMember, (group_id, item.id))
         if member is not None and member.rank != n:
             member.rank = n
