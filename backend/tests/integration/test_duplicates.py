@@ -19,7 +19,9 @@ from photo_triage.db.models import (
     ItemStatus,
     Job,
     JobStatus,
+    Quality,
 )
+from photo_triage.flagging import QualityRules
 from photo_triage.ml import FakeClip
 from photo_triage.pipeline import duplicates
 from photo_triage.settings import Settings
@@ -28,6 +30,12 @@ from photo_triage.worker.__main__ import main
 from photo_triage.worker.queue import PRIORITY, JobQueue, Stage
 
 THRESHOLD = 0.95
+
+RULES = QualityRules(
+    weights={"blur": 0.35, "exposure": 0.2, "resolution": 0.15, "aesthetic": 0.3},
+    quality_threshold=0.35,
+    junk_threshold=0.7,
+)
 
 
 def near(axis: int, n: int = 0) -> np.ndarray:
@@ -39,7 +47,7 @@ def near(axis: int, n: int = 0) -> np.ndarray:
 
 
 def group(lib: Library) -> duplicates.Grouping:
-    return duplicates.group(sessionmaker(lib.engine), lib.model, THRESHOLD, NOW)
+    return duplicates.group(sessionmaker(lib.engine), lib.model, THRESHOLD, RULES, NOW)
 
 
 def groups(engine: Engine) -> dict[int, tuple[GroupStatus, list[int]]]:
@@ -95,6 +103,65 @@ def test_members_rank_by_pixels_for_the_keeper(lib: Library, migrated: Engine) -
 
     [(status, members)] = groups(migrated).values()
     assert (status, members) == (GroupStatus.PENDING, [large, small])
+
+
+def score(engine: Engine, item_id: int, blur: float) -> None:
+    """Give the item quality signals, good but for `blur`, replacing any it had."""
+    with Session(engine) as session, session.begin():
+        session.merge(
+            Quality(
+                item_id=item_id,
+                blur=blur,
+                exposure=1.0,
+                resolution=1.0,
+                dark_clipped_fraction=0.0,
+                bright_clipped_fraction=0.0,
+                mean_brightness=0.5,
+                aesthetic=None,
+                junk_label=None,
+                junk_score=None,
+            )
+        )
+
+
+def test_members_rank_by_quality_score_before_pixels(lib: Library, migrated: Engine) -> None:
+    sharp, blurry, unscored = lib.add(near(0, 1)), lib.add(near(0, 2)), lib.add(near(0, 3))
+    size(migrated, sharp, 640, 480)
+    size(migrated, blurry, 4032, 3024)
+    size(migrated, unscored, 8000, 6000)
+    score(migrated, sharp, 0.9)
+    score(migrated, blurry, 0.1)
+
+    group(lib)
+
+    [(_, members)] = groups(migrated).values()
+    assert members == [sharp, blurry, unscored]
+
+
+def test_a_group_is_re_ranked_when_its_members_are_re_scored(
+    lib: Library, migrated: Engine
+) -> None:
+    a, b = lib.add(near(0, 1)), lib.add(near(0, 2))
+    c, d = lib.add(near(5, 1)), lib.add(near(5, 2))
+    for item, blur in ((a, 0.9), (b, 0.1), (c, 0.9), (d, 0.1)):
+        score(migrated, item, blur)
+    group(lib)
+    [(pending_id, (_, [first, _])), (resolved_id, (_, [best, _]))] = groups(migrated).items()
+    assert (first, best) == (a, c)
+    decide(migrated, resolved_id, GroupStatus.RESOLVED)
+
+    for item, blur in ((a, 0.1), (b, 0.9), (c, 0.1), (d, 0.9)):
+        score(migrated, item, blur)
+    group(lib)
+
+    assert groups(migrated) == {
+        pending_id: (GroupStatus.PENDING, [b, a]),
+        resolved_id: (GroupStatus.RESOLVED, [d, c]),
+    }
+    with Session(migrated) as session:
+        resolved = session.get(DuplicateGroup, resolved_id)
+        assert resolved is not None
+        assert (resolved.resolved_at, resolved.actor) == (NOW, "ada")
 
 
 def test_items_not_in_the_library_are_left_out(lib: Library, migrated: Engine) -> None:

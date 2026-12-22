@@ -150,24 +150,36 @@ def judge(scores: Scores | None, damaged: bool, rules: QualityRules) -> Verdict:
     if scores is None:
         return Verdict(None, damaged, ("damaged",) if damaged else ())
 
-    def column(value: float | None) -> NDArray[np.float64]:
-        return np.array([np.nan if value is None else value], dtype=np.float64)
-
-    judged = judge_columns(
-        Columns(
-            blur=column(scores.blur),
-            exposure=column(scores.exposure),
-            resolution=column(scores.resolution),
-            mean_brightness=column(scores.mean_brightness),
-            aesthetic=column(scores.aesthetic),
-            junk_score=column(scores.junk_score),
-            junk_label=[scores.junk_label],
-            damaged=np.array([damaged]),
-        ),
-        rules,
-    )
+    judged = judge_columns(_columns([scores], [damaged]), rules)
     return Verdict(
         composite=float(judged.composite[0]),
         flagged=bool(judged.flagged[0]),
         reasons=judged.reasons.get(0, ()),
+    )
+
+
+def composites(scores: Mapping[int, Scores], rules: QualityRules) -> dict[int, float]:
+    """Each item's composite score, by item id: for ranking items against each
+    other, as the duplicate grouping does (`photo_triage.pipeline.duplicates`)."""
+    if not scores:
+        return {}
+    ids = list(scores)
+    rows = [scores[i] for i in ids]
+    judged = judge_columns(_columns(rows, [False] * len(rows)), rules)
+    return dict(zip(ids, judged.composite.tolist(), strict=True))
+
+
+def _columns(rows: Sequence[Scores], damaged: Sequence[bool]) -> Columns:
+    def column(values: Sequence[float | None]) -> NDArray[np.float64]:
+        return np.array([np.nan if v is None else v for v in values], dtype=np.float64)
+
+    return Columns(
+        blur=column([r.blur for r in rows]),
+        exposure=column([r.exposure for r in rows]),
+        resolution=column([r.resolution for r in rows]),
+        mean_brightness=column([r.mean_brightness for r in rows]),
+        aesthetic=column([r.aesthetic for r in rows]),
+        junk_score=column([r.junk_score for r in rows]),
+        junk_label=[r.junk_label for r in rows],
+        damaged=np.array(damaged, dtype=np.bool_),
     )

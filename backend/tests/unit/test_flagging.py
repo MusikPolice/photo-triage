@@ -6,7 +6,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from photo_triage.flagging import QualityRules, Scores, judge, quality_rules
+from photo_triage.flagging import QualityRules, Scores, composites, judge, quality_rules
 from photo_triage.settings import Settings
 
 RULES = QualityRules(
@@ -143,3 +143,13 @@ def test_the_thresholds_decide() -> None:
     verdict = judge(GOOD, damaged=False, rules=strict)
     assert verdict.flagged
     assert verdict.reasons == ("likely screenshot",)
+
+
+def test_composites_match_each_item_s_verdict() -> None:
+    worse = dataclasses.replace(GOOD, blur=0.1, aesthetic=None)
+    found = composites({7: GOOD, 3: worse}, RULES)
+
+    assert found == pytest.approx(
+        {7: judge(GOOD, False, RULES).composite, 3: judge(worse, False, RULES).composite}
+    )
+    assert composites({}, RULES) == {}

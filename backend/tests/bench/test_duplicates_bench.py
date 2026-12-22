@@ -17,7 +17,14 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from photo_triage.db.models import DuplicateMember
+from photo_triage.flagging import QualityRules
 from photo_triage.pipeline import duplicates
+
+RULES = QualityRules(
+    weights={"blur": 0.35, "exposure": 0.2, "resolution": 0.15, "aesthetic": 0.3},
+    quality_threshold=0.35,
+    junk_threshold=0.7,
+)
 
 pytestmark = pytest.mark.bench
 
@@ -46,7 +53,7 @@ def test_grouping_100k_items(migrated: Engine) -> None:
     insert_embedded(migrated, vectors, MODEL)
 
     started = time.perf_counter()
-    result = duplicates.group(sessionmaker(migrated), MODEL, 0.95, NOW)
+    result = duplicates.group(sessionmaker(migrated), MODEL, 0.95, RULES, NOW)
     elapsed_s = time.perf_counter() - started
 
     with Session(migrated) as session:
