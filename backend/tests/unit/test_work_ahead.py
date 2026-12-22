@@ -34,13 +34,23 @@ def test_a_later_stage_adds_the_work_of_the_stages_before_it() -> None:
 
 
 def test_stages_in_one_tier_are_done_together() -> None:
-    # Scan and metadata reads share a priority, so the worker interleaves them.
+    # Video frames and thumbnails share a priority, so the worker interleaves them.
+    rows = [_row(Stage.FRAMES, 60), _row(Stage.THUMBNAIL, 120)]
+    rates: Throughputs = {Stage.FRAMES: 60.0, Stage.THUMBNAIL: 120.0}
+
+    ahead = work_ahead(rows, rates)
+
+    assert ahead[Stage.FRAMES] == ahead[Stage.THUMBNAIL] == (2.0, False)
+
+
+def test_metadata_reads_are_done_before_the_scans_left() -> None:
     rows = [_row(Stage.SCAN, 60), _row(Stage.METADATA_READ, 120)]
     rates: Throughputs = {Stage.SCAN: 60.0, Stage.METADATA_READ: 120.0}
 
     ahead = work_ahead(rows, rates)
 
-    assert ahead[Stage.SCAN] == ahead[Stage.METADATA_READ] == (2.0, False)
+    assert ahead[Stage.METADATA_READ] == (1.0, False)
+    assert ahead[Stage.SCAN] == (2.0, False)
 
 
 def test_a_stage_ahead_without_a_throughput_makes_it_a_minimum() -> None:
