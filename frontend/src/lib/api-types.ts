@@ -299,6 +299,27 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/quality/preview": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Preview
+     * @description How many items would wait for review with candidate values, by reason,
+     *     before they're saved.
+     */
+    get: operations["preview_api_quality_preview_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/quality/reviews/{review_id}/undo": {
     parameters: {
       query?: never;
@@ -314,6 +335,34 @@ export interface paths {
      */
     post: operations["undo_api_quality_reviews__review_id__undo_post"];
     delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/quality/settings": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Quality Settings
+     * @description The weights and thresholds in force, and the environment's defaults.
+     */
+    get: operations["get_quality_settings_api_quality_settings_get"];
+    /**
+     * Put Quality Settings
+     * @description Save weights and thresholds for everyone, in place of the defaults.
+     */
+    put: operations["put_quality_settings_api_quality_settings_put"];
+    post?: never;
+    /**
+     * Delete Quality Settings
+     * @description Go back to the environment's defaults.
+     */
+    delete: operations["delete_quality_settings_api_quality_settings_delete"];
     options?: never;
     head?: never;
     patch?: never;
@@ -790,10 +839,26 @@ export interface components {
       /** Reviewer */
       reviewer: string;
     };
+    /** QualityPreview */
+    QualityPreview: {
+      /** Flagged */
+      flagged: number;
+      /** Reasons */
+      reasons: components["schemas"]["ReasonCount"][];
+    };
     /** QualityReleaseRequest */
     QualityReleaseRequest: {
       /** Reviewer */
       reviewer: string;
+    };
+    /** QualitySettingsView */
+    QualitySettingsView: {
+      defaults: components["schemas"]["Tuning"];
+      in_force: components["schemas"]["Tuning"];
+      /** Saved At */
+      saved_at: string | null;
+      /** Saved By */
+      saved_by: string | null;
     };
     /**
      * QualitySignals
@@ -841,6 +906,13 @@ export interface components {
       view_url: string;
       /** Width */
       width: number | null;
+    };
+    /** ReasonCount */
+    ReasonCount: {
+      /** Count */
+      count: number;
+      /** Reason */
+      reason: string;
     };
     /** ReleaseRequest */
     ReleaseRequest: {
@@ -976,6 +1048,17 @@ export interface components {
        */
       trashed_at: string;
     };
+    /**
+     * Tuning
+     * @description The weights and the two thresholds that decide which items are flagged.
+     */
+    Tuning: {
+      /** Junk Threshold */
+      junk_threshold: number;
+      /** Quality Threshold */
+      quality_threshold: number;
+      weights: components["schemas"]["Weights"];
+    };
     /** ValidationError */
     ValidationError: {
       /** Context */
@@ -988,6 +1071,20 @@ export interface components {
       msg: string;
       /** Error Type */
       type: string;
+    };
+    /**
+     * Weights
+     * @description Each signal's weight in the composite (plan §6.8).
+     */
+    Weights: {
+      /** Aesthetic */
+      aesthetic: number;
+      /** Blur */
+      blur: number;
+      /** Exposure */
+      exposure: number;
+      /** Resolution */
+      resolution: number;
     };
     /** WorkerActivity */
     WorkerActivity: {
@@ -1544,6 +1641,42 @@ export interface operations {
       };
     };
   };
+  preview_api_quality_preview_get: {
+    parameters: {
+      query: {
+        blur: number;
+        exposure: number;
+        resolution: number;
+        aesthetic: number;
+        quality_threshold: number;
+        junk_threshold: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["QualityPreview"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   undo_api_quality_reviews__review_id__undo_post: {
     parameters: {
       query?: never;
@@ -1585,6 +1718,79 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_quality_settings_api_quality_settings_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["QualitySettingsView"];
+        };
+      };
+    };
+  };
+  put_quality_settings_api_quality_settings_put: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["Tuning"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["QualitySettingsView"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  delete_quality_settings_api_quality_settings_delete: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["QualitySettingsView"];
         };
       };
     };

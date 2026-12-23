@@ -206,6 +206,8 @@ Within a group, items are ranked by quality score to recommend the best keeper.
 
 A composite score (weights configurable) plus junk probability decide entry into the queue (`QUALITY_THRESHOLD`, `JUNK_THRESHOLD`). Each flagged item displays **why** it was flagged ("blurry", "likely screenshot", "overexposed"), which also helps calibrate thresholds.
 
+**Tuning.** The Quality page's Tune panel has a slider for each weight and both thresholds. As they move, it previews how many items would be flagged, by reason, before anything is saved. Save stores the values for everyone, with the actor, in place of the environment's (§9), so the queue, the lightbox's reasons and the map's quality colouring all use them; the environment's values are the defaults, and Reset goes back to them.
+
 **Review UI.** One item at a time, worst-first, phone-friendly. Keep / Delete, and Undo of the last decision; no Skip. Keep says the flag was a false positive: it writes a reviewed marker to the file (§6.10) so it's never re-queued, even after a DB rebuild. Delete moves it to the trash. Undoing a Keep takes its marker back out, and undoing a Delete restores the item; either way it returns to the queue.
 
 **Deletion = move to trash.** All deletes (quality, duplicates, lasso, the lightbox's Move to trash) move the file to `TRASH_DIR`, preserving its relative path. The trash view lists trashed items with restore. Items are permanently purged after `TRASH_RETENTION_DAYS` (default 30), by a daily purge job. While `EXIF_WRITES_ENABLED` is off, the purge is a dry run too: it logs each file it would delete and deletes nothing, so nothing irreversible happens to a library file until writes are enabled. Moving to the trash isn't blocked, since a restore undoes it.
@@ -336,6 +338,10 @@ reviews                            -- quality + duplicate decisions
   actor, decided_at, undone_at     -- an undone decision no longer counts
 quality_leases                     -- a queued item a reviewer is looking at (§10)
   item_id, reviewer, expires_at
+quality_settings                   -- weights and thresholds saved from the Quality
+  id, weights (json),              --   page (§6.8); one row, or none: then the
+  quality_threshold, junk_threshold, --  environment's are in force (§9)
+  actor, changed_at
 
 duplicate_groups
   id, status (pending | resolved | skipped), created_at, resolved_at, actor,
@@ -408,9 +414,9 @@ Environment variables, documented in `.env.example`:
 | `OLLAMA_MODEL` | `moondream` | Vision model for tagging |
 | `CLIP_MODEL` | `ViT-B-32` | CLIP model |
 | `MODELS_DIR` | `~/.cache/photo-triage/models` | Model weights: CLIP's ONNX export, InsightFace's and the aesthetic predictor's (in Docker: `/models`, bind-mounted read-only from a host folder) |
-| `QUALITY_WEIGHTS` | `blur=0.35,exposure=0.2,resolution=0.15,aesthetic=0.3` | Each signal's weight in the composite quality score, a weighted mean; an item with no aesthetic score is scored on the others |
-| `QUALITY_THRESHOLD` | `0.35` | Composite quality score below which items are flagged |
-| `JUNK_THRESHOLD` | `0.7` | Junk probability above which items are flagged |
+| `QUALITY_WEIGHTS` | `blur=0.35,exposure=0.2,resolution=0.15,aesthetic=0.3` | Each signal's weight in the composite quality score, a weighted mean; an item with no aesthetic score is scored on the others. A default: the Quality page can override it (§6.8) |
+| `QUALITY_THRESHOLD` | `0.35` | Composite quality score below which items are flagged. A default: the Quality page can override it (§6.8) |
+| `JUNK_THRESHOLD` | `0.7` | Junk probability above which items are flagged. A default: the Quality page can override it (§6.8) |
 | `DUPLICATE_SIMILARITY_THRESHOLD` | `0.98` | CLIP cosine similarity for duplicate linking |
 | `FACE_MIN_SIZE` | `40` | Minimum face size in pixels |
 | `FACE_MATCH_THRESHOLD` | *(tbd)* | Recognition distance threshold |

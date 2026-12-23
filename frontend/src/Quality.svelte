@@ -2,6 +2,7 @@
   /* Quality review (plan §6.8): one flagged item at a time, worst first, held for
    * this tab while it's open. Keep says the flag was wrong; Delete moves the item to
    * the trash. The last decision can be undone, which brings the item back. */
+  import Tune from "./Tune.svelte";
   import { reviewerToken } from "./lib/duplicates";
   import { fileName, formatTakenAt } from "./lib/item";
   import {
@@ -139,6 +140,11 @@
   {/if}
 </div>
 
+<details class="tune">
+  <summary>Tune</summary>
+  <Tune onChanged={() => void load()} />
+</details>
+
 {#if message !== null}
   <div class="message" role="status">
     <span>{message}</span>
@@ -242,6 +248,23 @@
 
   .failure {
     color: var(--alert);
+  }
+
+  .tune {
+    margin: 0 0 1rem;
+    padding: 0.5rem 0.75rem;
+    border: 1px solid var(--border);
+    border-radius: 0.375rem;
+  }
+
+  .tune summary {
+    font-size: 0.875rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .tune[open] summary {
+    margin-bottom: 0.75rem;
   }
 
   .empty {

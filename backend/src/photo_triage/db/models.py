@@ -334,6 +334,26 @@ class QualityLease(Base):
     expires_at: Mapped[dt.datetime] = mapped_column(UTCDateTime)
 
 
+class QualitySettings(Base):
+    """The quality weights and thresholds saved from the Quality page, in force in
+    place of `QUALITY_WEIGHTS`, `QUALITY_THRESHOLD` and `JUNK_THRESHOLD` (plan §6.8).
+
+    One row, id 1, or none: then the environment's values are in force.
+    `photo_triage.tuning` reads and writes it.
+    """
+
+    __tablename__ = "quality_settings"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    weights: Mapped[dict[str, float]] = mapped_column(sa.JSON)
+    """Each signal's weight, as `QUALITY_WEIGHTS` gives them."""
+    quality_threshold: Mapped[float] = mapped_column(sa.Float)
+    junk_threshold: Mapped[float] = mapped_column(sa.Float)
+    actor: Mapped[str] = mapped_column(sa.String(255))
+    """Who saved them (plan §10)."""
+    changed_at: Mapped[dt.datetime] = mapped_column(UTCDateTime)
+
+
 class DuplicateMember(Base):
     """An item in a duplicate group, and its rank: 0 is the recommended keeper."""
 

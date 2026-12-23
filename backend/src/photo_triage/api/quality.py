@@ -24,12 +24,13 @@ reviewer token the page makes, for `LEASE`, and let go when the page closes.
 import datetime as dt
 import logging
 from enum import StrEnum
-from typing import Annotated
+from typing import Annotated, Self
 
 import numpy as np
 import sqlalchemy as sa
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.exceptions import RequestValidationError
+from pydantic import BaseModel, Field, ValidationError, model_validator
 from sqlalchemy.orm import Session
 
 from photo_triage.api.deps import Actor, AppClock, DbSession, get_settings
@@ -47,9 +48,16 @@ from photo_triage.db.models import (
     ReviewKind,
     WriteStatus,
 )
-from photo_triage.flagging import Columns, QualityRules, judge_columns, quality_rules
+from photo_triage.flagging import (
+    Columns,
+    QualityRules,
+    count_reasons,
+    judge_columns,
+    quality_rules,
+)
 from photo_triage.pipeline import writeback
-from photo_triage.settings import Settings
+from photo_triage.settings import QUALITY_SIGNALS, Settings, check_weights
+from photo_triage.tuning import reset, rules_in_force, save, saved
 from photo_triage.worker.queue import JobQueue
 
 logger = logging.getLogger(__name__)
@@ -109,54 +117,73 @@ class QualityUndone(BaseModel):
     """For a Delete, why the item couldn't be restored, if it couldn't."""
 
 
-def queue(session: Session, rules: QualityRules) -> list[int]:
-    """The ids of the items waiting for review, worst first."""
-    # Plain SQL and tuples: building ORM rows for 100k items would double the time.
-    rows = (
-        session.connection()
-        .exec_driver_sql(
-            "SELECT items.id, items.damaged, items.reviewed, quality.blur, quality.exposure, "
+def _waiting_columns(session: Session) -> tuple[np.ndarray, Columns] | None:
+    """The ids and signals of the items that could be in the queue: active, scored
+    or damaged, not marked and not kept. None if there are none."""
+    # The DB-API cursor and whole columns: a row object for each of 100k items, or
+    # a NaN check for each value, would take as long again as the query.
+    cursor = session.connection().connection.driver_connection.cursor()  # pyright: ignore[reportOptionalMemberAccess]
+    try:
+        cursor.execute(
+            "SELECT items.id, items.damaged, quality.blur, quality.exposure, "
             "quality.resolution, quality.mean_brightness, quality.aesthetic, "
             "quality.junk_score, quality.junk_label "
             "FROM items LEFT OUTER JOIN quality ON quality.item_id = items.id "
-            "WHERE items.status = ? AND (quality.item_id IS NOT NULL OR items.damaged)",
-            (ItemStatus.ACTIVE.value,),
+            "WHERE items.status = ? AND (quality.item_id IS NOT NULL OR items.damaged) "
+            # `reviewed` is JSON text; the marker is a word no other kind contains.
+            "AND (items.reviewed IS NULL OR items.reviewed NOT LIKE ?)",
+            (ItemStatus.ACTIVE.value, f'%"{REVIEWED_MARKER}"%'),
         )
-        .all()
+        rows = cursor.fetchall()
+    finally:
+        cursor.close()
+    if not rows:
+        return None
+    ids, damaged, blur, exposure, resolution, brightness, aesthetic, junk, label = zip(
+        *rows, strict=True
     )
-    kept = set(
+    id_array = np.array(ids, dtype=np.int64)
+    kept = np.fromiter(
         session.scalars(
             sa.select(Review.item_id).where(
                 Review.kind == ReviewKind.QUALITY,
                 Review.decision == Decision.KEEP,
                 Review.undone_at.is_(None),
             )
-        )
+        ),
+        dtype=np.int64,
     )
-    # `reviewed` is JSON text; the marker is a word that no other kind contains.
-    rows = [r for r in rows if r[0] not in kept and f'"{REVIEWED_MARKER}"' not in (r[2] or "")]
-    if not rows:
-        return []
+    keep = ~np.isin(id_array, kept)
 
-    def column(index: int) -> np.ndarray:
-        return np.array([np.nan if r[index] is None else r[index] for r in rows], dtype=np.float64)
+    def column(values: tuple[float | None, ...]) -> np.ndarray:
+        return np.array(values, dtype=np.float64)[keep]  # None is NaN
 
     columns = Columns(
-        blur=column(3),
-        exposure=column(4),
-        resolution=column(5),
-        mean_brightness=column(6),
-        aesthetic=column(7),
-        junk_score=column(8),
-        junk_label=[r[9] for r in rows],
-        damaged=np.array([bool(r[1]) for r in rows]),
+        blur=column(blur),
+        exposure=column(exposure),
+        resolution=column(resolution),
+        mean_brightness=column(brightness),
+        aesthetic=column(aesthetic),
+        junk_score=column(junk),
+        junk_label=[x for x, k in zip(label, keep.tolist(), strict=True) if k],
+        damaged=np.array(damaged, dtype=np.bool_)[keep],
     )
+    if not keep.any():
+        return None
+    return id_array[keep], columns
+
+
+def queue(session: Session, rules: QualityRules) -> list[int]:
+    """The ids of the items waiting for review, worst first."""
+    found = _waiting_columns(session)
+    if found is None:
+        return []
+    ids, columns = found
     judged = judge_columns(columns, rules)
     # A damaged photo not scored yet has no composite: it's flagged, and first.
     badness = np.fmin(judged.composite, 1.0 - np.nan_to_num(columns.junk_score, nan=0.0))
     badness = np.where(columns.damaged, -1.0, badness)
     flagged = np.flatnonzero(judged.flagged)
-    ids = np.array([r[0] for r in rows])
     order = flagged[np.lexsort((ids[flagged], badness[flagged]))]
     return [int(i) for i in ids[order]]
 
@@ -171,8 +198,8 @@ def next_item(
     """The item for this reviewer to look at, now held for them for `LEASE`: the one
     they hold already, or the worst nobody else holds."""
     now = clock()
-    rules = quality_rules(settings)
     with session.begin():
+        rules = rules_in_force(session, settings)
         waiting = queue(session, rules)
         leases = {
             lease.item_id: lease
@@ -224,7 +251,7 @@ def decide(
     """Keep the item, or move it to the trash."""
     now = clock()
     with session.begin():
-        if not _waiting(session, item_id, quality_rules(settings)):
+        if not _waiting(session, item_id, rules_in_force(session, settings)):
             raise HTTPException(404, "That item isn't waiting for review")
         lease = session.get(QualityLease, item_id)
         if lease is not None and lease.expires_at > now and lease.reviewer != body.reviewer:
@@ -401,3 +428,146 @@ def _unkeep(session: Session, item_id: int, actor: str, now: dt.datetime) -> Non
         _write_marker(session, item, [k for k in kinds if k != REVIEWED_MARKER], actor, now)
     # The last read may have found the marker; it's going.
     item.reviewed = [k for k in (item.reviewed or []) if k != REVIEWED_MARKER]
+
+
+class Weights(BaseModel):
+    """Each signal's weight in the composite (plan §6.8)."""
+
+    blur: Annotated[float, Field(ge=0, allow_inf_nan=False)]
+    exposure: Annotated[float, Field(ge=0, allow_inf_nan=False)]
+    resolution: Annotated[float, Field(ge=0, allow_inf_nan=False)]
+    aesthetic: Annotated[float, Field(ge=0, allow_inf_nan=False)]
+
+
+class Tuning(BaseModel):
+    """The weights and the two thresholds that decide which items are flagged."""
+
+    weights: Weights
+    quality_threshold: Annotated[float, Field(ge=0, le=1)]
+    """Composite quality score below which an item is flagged."""
+    junk_threshold: Annotated[float, Field(ge=0, le=1)]
+    """Junk probability above which an item is flagged."""
+
+    @model_validator(mode="after")
+    def _some_weight_counts(self) -> Self:
+        check_weights(self.weights.model_dump())
+        return self
+
+    @classmethod
+    def of(cls, rules: QualityRules) -> "Tuning":
+        return cls(
+            weights=Weights(**{n: rules.weights.get(n, 0.0) for n in QUALITY_SIGNALS}),
+            quality_threshold=rules.quality_threshold,
+            junk_threshold=rules.junk_threshold,
+        )
+
+    def rules(self) -> QualityRules:
+        return QualityRules(
+            weights=dict(check_weights(self.weights.model_dump())),
+            quality_threshold=self.quality_threshold,
+            junk_threshold=self.junk_threshold,
+        )
+
+
+class QualitySettingsView(BaseModel):
+    in_force: Tuning
+    defaults: Tuning
+    """The environment's: `QUALITY_WEIGHTS`, `QUALITY_THRESHOLD`, `JUNK_THRESHOLD`."""
+    saved_by: str | None
+    """Who saved the values in force, or None when they're the defaults."""
+    saved_at: dt.datetime | None
+
+
+def _settings_view(session: Session, settings: Settings) -> QualitySettingsView:
+    found = saved(session)
+    defaults = quality_rules(settings)
+    return QualitySettingsView(
+        in_force=Tuning.of(defaults if found is None else found.rules),
+        defaults=Tuning.of(defaults),
+        saved_by=None if found is None else found.actor,
+        saved_at=None if found is None else found.changed_at,
+    )
+
+
+@router.get("/quality/settings")
+def get_quality_settings(
+    session: DbSession, settings: Annotated[Settings, Depends(get_settings)]
+) -> QualitySettingsView:
+    """The weights and thresholds in force, and the environment's defaults."""
+    with session.begin():
+        return _settings_view(session, settings)
+
+
+@router.put("/quality/settings")
+def put_quality_settings(
+    body: Tuning,
+    session: DbSession,
+    settings: Annotated[Settings, Depends(get_settings)],
+    actor: Actor,
+    clock: AppClock,
+) -> QualitySettingsView:
+    """Save weights and thresholds for everyone, in place of the defaults."""
+    with session.begin():
+        save(session, body.rules(), actor, clock())
+    logger.info("%s saved quality settings: %s", actor, body.model_dump_json())
+    with session.begin():
+        return _settings_view(session, settings)
+
+
+@router.delete("/quality/settings")
+def delete_quality_settings(
+    session: DbSession, settings: Annotated[Settings, Depends(get_settings)], actor: Actor
+) -> QualitySettingsView:
+    """Go back to the environment's defaults."""
+    with session.begin():
+        reset(session)
+    logger.info("%s reset the quality settings to the defaults", actor)
+    with session.begin():
+        return _settings_view(session, settings)
+
+
+class ReasonCount(BaseModel):
+    reason: str
+    count: int
+
+
+class QualityPreview(BaseModel):
+    flagged: int
+    """Items that would wait for review with these values: flagged, active, and
+    neither kept nor marked."""
+    reasons: list[ReasonCount]
+    """How many of them give each reason, in the order reasons are shown. An item
+    counts once for each of its reasons."""
+
+
+@router.get("/quality/preview")
+def preview(
+    session: DbSession,
+    blur: Annotated[float, Query(ge=0, allow_inf_nan=False)],
+    exposure: Annotated[float, Query(ge=0, allow_inf_nan=False)],
+    resolution: Annotated[float, Query(ge=0, allow_inf_nan=False)],
+    aesthetic: Annotated[float, Query(ge=0, allow_inf_nan=False)],
+    quality_threshold: Annotated[float, Query(ge=0, le=1)],
+    junk_threshold: Annotated[float, Query(ge=0, le=1)],
+) -> QualityPreview:
+    """How many items would wait for review with candidate values, by reason,
+    before they're saved."""
+    try:
+        tuning = Tuning(
+            weights=Weights(
+                blur=blur, exposure=exposure, resolution=resolution, aesthetic=aesthetic
+            ),
+            quality_threshold=quality_threshold,
+            junk_threshold=junk_threshold,
+        )
+    except ValidationError as e:
+        raise RequestValidationError(e.errors()) from None
+    with session.begin():
+        found = _waiting_columns(session)
+    if found is None:
+        return QualityPreview(flagged=0, reasons=[])
+    counted = count_reasons(found[1], tuning.rules())
+    return QualityPreview(
+        flagged=counted.flagged,
+        reasons=[ReasonCount(reason=r, count=n) for r, n in counted.reasons.items()],
+    )

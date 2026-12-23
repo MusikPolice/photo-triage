@@ -5,6 +5,7 @@ in `.env.example` and gets a field when its feature lands.
 """
 
 import os
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from zoneinfo import ZoneInfo
@@ -63,23 +64,33 @@ def _quality_weights(value: object) -> QualityWeights:
         return value
     if not isinstance(value, str):
         raise ValueError("expected text")
-    weights: dict[str, float] = dict.fromkeys(QUALITY_SIGNALS, 0.0)
+    weights: dict[str, float] = {}
     for part in value.split(","):
         if not part.strip():
             continue
         name, sep, number = part.partition("=")
         name = name.strip().lower()
-        if not sep or name not in weights:
+        if not sep or name not in QUALITY_SIGNALS:
             raise ValueError(
                 f"{part.strip()!r} isn't NAME=WEIGHT for one of {', '.join(QUALITY_SIGNALS)}"
             )
         try:
-            weight = float(number)
+            weights[name] = float(number)
         except ValueError:
             raise ValueError(f"{name}'s weight {number.strip()!r} isn't a number") from None
+    return check_weights(weights)
+
+
+def check_weights(given: Mapping[str, float]) -> QualityWeights:
+    """Weights by signal, checked: each one of `QUALITY_SIGNALS`, 0 or more, those
+    left out 0, and at least one but aesthetic above 0. Raises ValueError."""
+    weights: dict[str, float] = dict.fromkeys(QUALITY_SIGNALS, 0.0)
+    for name, weight in given.items():
+        if name not in weights:
+            raise ValueError(f"{name!r} isn't one of {', '.join(QUALITY_SIGNALS)}")
         if not weight >= 0 or weight == float("inf"):
             raise ValueError(f"{name}'s weight must be 0 or more")
-        weights[name] = weight
+        weights[name] = float(weight)
     if not any(weights[name] > 0 for name in QUALITY_SIGNALS if name != "aesthetic"):
         # An item with no aesthetic score is scored on the rest, which must count.
         raise ValueError("blur, exposure or resolution needs a weight above 0")
