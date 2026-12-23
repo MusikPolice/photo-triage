@@ -398,7 +398,7 @@ def test_the_queue_s_queries_use_indexes(migrated: Engine) -> None:
 DEFAULTS = {
     "weights": {"blur": 0.35, "exposure": 0.2, "resolution": 0.15, "aesthetic": 0.3},
     "quality_threshold": 0.35,
-    "junk_threshold": 0.7,
+    "junk_threshold": 0.6,
 }
 STRICT = {**DEFAULTS, "quality_threshold": 0.9}
 
