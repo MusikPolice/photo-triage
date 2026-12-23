@@ -18,13 +18,22 @@ order (kept items included, so the N stay the same as they're reviewed): each on
 kept on the Quality page is a false positive, the rest rightly flagged, by reason.
 It also lists the N, as dry-run lightbox links to work through, after the numbers.
 The links are for the dev machine: don't paste them anywhere.
+
+`--top N --keep P [P ...]` records your false positives: a Keep, through the dry
+run's API (`POST /api/quality/{id}/decide`), for the items at those positions in
+the list. The positions don't move as items are kept, since kept items stay in it.
+Keep only writes the dry run's database: its metadata writes are dry runs.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import sqlite3
 import sys
+import urllib.error
+import urllib.request
+import uuid
 from collections import Counter
 from pathlib import Path
 
@@ -39,8 +48,9 @@ QUALITY_THRESHOLDS = (0.25, 0.30, 0.35, 0.40, 0.45, 0.50)
 JUNK_THRESHOLDS = (0.5, 0.6, 0.7, 0.8, 0.9)
 
 
-LIGHTBOX = "http://localhost:8010/?item={}"
-"""An item in the dry run's lightbox (`DRY_RUN_PORT`'s default)."""
+DRY_RUN = "http://localhost:8010"
+"""The dry run's app (`DRY_RUN_PORT`'s default)."""
+LIGHTBOX = DRY_RUN + "/?item={}"
 
 
 def read(db: Path) -> tuple[np.ndarray, Columns, dict[str, float] | None, set[int]]:
@@ -88,8 +98,6 @@ def read(db: Path) -> tuple[np.ndarray, Columns, dict[str, float] | None, set[in
     )
     weights = None
     if saved is not None:
-        import json
-
         weights = dict(check_weights(json.loads(saved[0])))
     return np.array(ids, dtype=np.int64), columns, weights, kept
 
@@ -106,7 +114,12 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
     parser.add_argument("db", nargs="?", type=Path, default=DEFAULT_DB)
     parser.add_argument("--top", type=int, metavar="N", help="tally verdicts on the N worst")
+    parser.add_argument(
+        "--keep", type=int, nargs="+", metavar="P", help="keep the items at these positions"
+    )
     args = parser.parse_args()
+    if args.keep and not args.top:
+        parser.error("--keep needs --top, whose list the positions are in")
     ids, columns, saved, kept = read(args.db)
     defaults = Settings.model_construct()  # no .env: the field defaults
     weights = saved or dict(defaults.quality_weights)
@@ -162,8 +175,33 @@ def main() -> None:
     for reason, n in counted.reasons.items():
         print(f"  {reason:<26} {n:,}")
 
+    if args.keep:
+        rows = worst_first(ids, columns, current)[: args.top]
+        for position in args.keep:
+            if not 1 <= position <= len(rows):
+                sys.exit(f"No item {position} in the top {len(rows)}")
+            keep(int(ids[rows[position - 1]]))
+        ids, columns, saved, kept = read(args.db)
     if args.top:
         verdicts(ids, columns, current, kept, args.top)
+
+
+def keep(item_id: int) -> None:
+    """Keep an item through the dry run's API, as the Quality page would."""
+    body = json.dumps({"reviewer": uuid.uuid4().hex[:16], "action": "keep"}).encode()
+    request = urllib.request.Request(
+        f"{DRY_RUN}/api/quality/{item_id}/decide",
+        data=body,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            response.read()
+    except urllib.error.HTTPError as e:
+        if e.code != 404:  # 404: already kept, so no longer waiting
+            sys.exit(f"Keeping item {item_id} failed: HTTP {e.code} {e.read().decode()}")
+    print(f"Kept item {item_id}")
 
 
 def worst_first(ids: np.ndarray, columns: Columns, rules: QualityRules) -> list[int]:

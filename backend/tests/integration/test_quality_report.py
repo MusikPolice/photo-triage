@@ -113,3 +113,24 @@ def test_top_tallies_kept_items_as_false_positives_by_reason(
     assert f"  1. http://localhost:8010/?item={receipt} \n" in out
     assert f"  2. http://localhost:8010/?item={screenshot} kept" in out
     assert "a/1.jpg" not in out
+
+
+def test_keep_records_a_keep_through_the_dry_run_s_api(
+    migrated: Engine,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    worst = _add(migrated, 1, "a/1.jpg", junk_score=0.99, junk_label="receipt")
+    _add(migrated, 2, "a/2.jpg", junk_score=0.95, junk_label="screenshot")
+    kept: list[int] = []
+    monkeypatch.setattr(quality_report, "keep", kept.append)
+    db = tmp_path / "data" / DB_FILENAME
+    monkeypatch.setattr(sys, "argv", ["quality_report.py", str(db), "--top", "2", "--keep", "1"])
+
+    quality_report.main()
+
+    assert kept == [worst]
+    monkeypatch.setattr(sys, "argv", ["quality_report.py", str(db), "--top", "2", "--keep", "3"])
+    with pytest.raises(SystemExit, match="No item 3 in the top 2"):
+        quality_report.main()
