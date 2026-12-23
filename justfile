@@ -192,8 +192,7 @@ e2e *args:
 dry-run-full *args:
     scripts/dry_run_full.sh "$@"
 
-# Quality score distributions and flagged counts at candidate thresholds, read-only
-# from the dry run's database (or DB), numbers only: for calibrating (#179)
+# Quality scores and flagged counts at candidate thresholds, read-only, numbers only (#179)
 quality-report *args:
     uv run --no-sync --project backend python scripts/quality_report.py {{args}}
 
