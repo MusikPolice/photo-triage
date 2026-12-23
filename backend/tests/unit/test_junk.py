@@ -11,9 +11,12 @@ from photo_triage.worker.queue import Stage
 from photo_triage.worker.stages import item_stages
 
 
-def test_the_prompts_name_the_plan_s_six_kinds_and_an_ordinary_photo() -> None:
+def test_the_prompts_name_the_plan_s_six_kinds_and_ordinary_photos() -> None:
     labels = [label for label, _ in PROMPTS]
-    assert sorted(labels) == sorted(
+    assert labels[0] == ORDINARY
+    assert labels.count(ORDINARY) > 1  # the decoys
+    assert len(PROMPTS) == len(set(PROMPTS))
+    assert set(labels) == set(
         [
             ORDINARY,
             "screenshot",
@@ -70,3 +73,14 @@ def test_with_the_fake_embedder_the_scores_are_deterministic() -> None:
 def test_the_prompts_need_an_ordinary_photo() -> None:
     with pytest.raises(ValueError, match="ordinary"):
         JunkDetector(["screenshot", "receipt"], np.eye(2, dtype=np.float32))
+
+
+def test_a_picture_like_a_decoy_scores_low_for_junk() -> None:
+    # A decoy is an ordinary photo: a picture nearest it gets a junk label, but a
+    # low score, as one nearest "a photo" does.
+    labels = [ORDINARY, ORDINARY, "receipt"]
+    vectors = np.eye(3, dtype=np.float32)
+    detector = JunkDetector(labels, vectors)
+    found = detector.detect(np.array([0.0, 1.0, 0.2], dtype=np.float32))
+    assert found.label == "receipt"
+    assert found.score < 0.01

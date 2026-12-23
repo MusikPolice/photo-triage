@@ -202,7 +202,7 @@ Within a group, items are ranked by quality score to recommend the best keeper.
 | Exposure | Fraction of pixels clipped at 0 or 255; penalty beyond 2% either end. Also a penalty for a mean brightness that is very low or very high, since a dark photo often isn't clipped: sensor noise keeps its shadows off black |
 | Resolution | Megapixels, logistic curve centered at 2 MP |
 | Aesthetic | LAION aesthetic predictor (small MLP on CLIP embeddings) |
-| Junk | CLIP zero-shot vs. prompts: screenshot, receipt, document, whiteboard, accidental/pocket shot, blank frame. A blank frame also has no edges: CLIP calls washed-out skies and greyscale photos blank frames too, so that kind counts only when the blur score is below 0.2 |
+| Junk | CLIP zero-shot vs. prompts: screenshot, receipt, document, whiteboard, accidental/pocket shot, blank frame, and ordinary photos: "a photo" plus decoys for ordinary pictures CLIP otherwise takes for junk (bright sky, overexposed, black and white, snow, white wall, people, landscape, room). A blank frame also has no edges: CLIP calls washed-out skies and greyscale photos blank frames too, so that kind counts only when the blur score is below 0.2 |
 
 A composite score (weights configurable) plus junk probability decide entry into the queue (`QUALITY_THRESHOLD`, `JUNK_THRESHOLD`). Each flagged item displays **why** it was flagged ("blurry", "likely screenshot", "overexposed"), which also helps calibrate thresholds.
 

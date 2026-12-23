@@ -3,7 +3,8 @@ prompt for each kind of junk and one for an ordinary photo.
 
 The probabilities are the softmax of the cosine similarities times `LOGIT_SCALE`,
 CLIP's own scale for turning similarities into logits, over every prompt in
-`PROMPTS`, the ordinary photo included. The junk label is the junk kind with the
+`PROMPTS`, the ordinary photos' included. There are several ordinary photos, decoys
+for the ordinary pictures CLIP otherwise takes for junk. The junk label is the junk kind with the
 highest probability, and the junk score is that probability. So a picture nearer
 the ordinary photo's prompt than any junk kind's still gets a label, but a low
 score.
@@ -27,6 +28,19 @@ ORDINARY = "ordinary"
 
 PROMPTS: tuple[tuple[str, str], ...] = (
     (ORDINARY, "a photo"),
+    # Decoys: ordinary photos that look like junk to CLIP when "a photo" is their
+    # only alternative. On the real library, without them, bright and washed-out
+    # photos scored as receipts and whiteboards; with them, junk above 0.7 fell from
+    # 1,277 items to 621, and every item scoring above 0.95 as a receipt, whiteboard,
+    # document or screenshot stayed above 0.7 (#179).
+    (ORDINARY, "a photo of a bright sky"),
+    (ORDINARY, "an overexposed photo"),
+    (ORDINARY, "a black and white photo"),
+    (ORDINARY, "a photo of snow"),
+    (ORDINARY, "a photo of a white wall"),
+    (ORDINARY, "a photo of people"),
+    (ORDINARY, "a landscape photo"),
+    (ORDINARY, "a photo of a room"),
     ("screenshot", "a screenshot of a phone or computer screen"),
     ("receipt", "a photo of a receipt"),
     ("document", "a photo of a document"),
@@ -35,7 +49,7 @@ PROMPTS: tuple[tuple[str, str], ...] = (
     ("blank frame", "a blank, featureless photo"),
 )
 """Each kind's label, as shown to the user, and its prompt: plan §6.8's six kinds of
-junk, and an ordinary photo."""
+junk, and ordinary photos, which share the `ORDINARY` label."""
 
 LOGIT_SCALE = 100.0
 """CLIP's learned temperature for ViT-B/32 (`logit_scale.exp()`)."""
