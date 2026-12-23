@@ -30,6 +30,7 @@ function pointsAt(...xy: Vertex[]): MapPoints {
     positions: Float32Array.from(xy.flat()),
     days: new Int32Array(count),
     kinds: new Uint8Array(count),
+    quality: new Uint8Array(count),
   };
 }
 

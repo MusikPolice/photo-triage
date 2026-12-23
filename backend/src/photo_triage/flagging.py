@@ -116,21 +116,29 @@ class _Masks:
     """By signal: below `REASON_BELOW`."""
 
 
-def _masks(columns: Columns, rules: QualityRules) -> _Masks:
-    signals = {name: getattr(columns, name) for name in QUALITY_SIGNALS}
-    total = np.zeros_like(columns.blur)
-    weight = np.zeros_like(columns.blur)
+def weighted_composite(
+    signals: Mapping[str, NDArray[np.float64]], weights: Mapping[str, float]
+) -> NDArray[np.float64]:
+    """Each row's composite: the weighted mean of the signals it has (NaN is one it
+    lacks). NaN for a row with none, such as an item not scored yet."""
+    first = next(iter(signals.values()))
+    total = np.zeros_like(first)
+    weight = np.zeros_like(first)
     for name, values in signals.items():
-        w = rules.weights.get(name, 0.0)
+        w = weights.get(name, 0.0)
         if w == 0:
             continue
         present = ~np.isnan(values)
         total += np.where(present, values, 0.0) * w
         weight += present * w
-    # QUALITY_WEIGHTS makes the weight above 0 for a scored item; a damaged one not
-    # scored yet has none, and no composite (NaN).
+    # The weights make the weight above 0 for a scored item.
     with np.errstate(invalid="ignore"):
-        composite = total / weight
+        return total / weight
+
+
+def _masks(columns: Columns, rules: QualityRules) -> _Masks:
+    signals = {name: getattr(columns, name) for name in QUALITY_SIGNALS}
+    composite = weighted_composite(signals, rules.weights)
 
     junk = np.nan_to_num(columns.junk_score, nan=0.0) > rules.junk_threshold
     flagged = (composite < rules.quality_threshold) | junk | columns.damaged
