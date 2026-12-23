@@ -12,6 +12,12 @@ it) and prints numbers only, never a photo or a path, so its output can go in a 
 - how many items each candidate pair of thresholds would flag, and by which
   reason, worked out by `photo_triage.flagging` as the app does, with the weights
   in force (saved from the Tune panel, or `QUALITY_WEIGHTS`).
+
+With `--top N`, the verdicts on the N worst flagged items, in the review queue's
+order (kept items included, so the N stay the same as they're reviewed): each one
+kept on the Quality page is a false positive, the rest rightly flagged, by reason.
+It also lists the N, as dry-run lightbox links to work through, after the numbers.
+The links are for the dev machine: don't paste them anywhere.
 """
 
 from __future__ import annotations
@@ -33,12 +39,24 @@ QUALITY_THRESHOLDS = (0.25, 0.30, 0.35, 0.40, 0.45, 0.50)
 JUNK_THRESHOLDS = (0.5, 0.6, 0.7, 0.8, 0.9)
 
 
-def read(db: Path) -> tuple[Columns, dict[str, float] | None]:
-    """The active items' signals, scored or damaged, and the saved weights if any."""
+LIGHTBOX = "http://localhost:8010/?item={}"
+"""An item in the dry run's lightbox (`DRY_RUN_PORT`'s default)."""
+
+
+def read(db: Path) -> tuple[np.ndarray, Columns, dict[str, float] | None, set[int]]:
+    """The active items' ids and signals, scored or damaged; the saved weights if
+    any; and the items kept on the Quality page (a quality Keep not undone)."""
     connection = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
     try:
+        kept = {
+            r[0]
+            for r in connection.execute(
+                "SELECT item_id FROM reviews WHERE kind = 'quality' AND decision = 'keep' "
+                "AND undone_at IS NULL"
+            )
+        }
         rows = connection.execute(
-            "SELECT items.damaged, quality.blur, quality.exposure, quality.resolution, "
+            "SELECT items.id, items.damaged, quality.blur, quality.exposure, quality.resolution, "
             "quality.mean_brightness, quality.aesthetic, quality.junk_score, "
             "quality.junk_label FROM items LEFT JOIN quality ON quality.item_id = items.id "
             "WHERE items.status = 'active' AND (quality.item_id IS NOT NULL OR items.damaged)"
@@ -51,7 +69,7 @@ def read(db: Path) -> tuple[Columns, dict[str, float] | None]:
         connection.close()
     if not rows:
         sys.exit(f"No scored items in {db}")
-    damaged, blur, exposure, resolution, brightness, aesthetic, junk, label = zip(
+    ids, damaged, blur, exposure, resolution, brightness, aesthetic, junk, label = zip(
         *rows, strict=True
     )
 
@@ -73,7 +91,7 @@ def read(db: Path) -> tuple[Columns, dict[str, float] | None]:
         import json
 
         weights = dict(check_weights(json.loads(saved[0])))
-    return columns, weights
+    return np.array(ids, dtype=np.int64), columns, weights, kept
 
 
 def percentiles(name: str, values: np.ndarray) -> str:
@@ -87,8 +105,9 @@ def percentiles(name: str, values: np.ndarray) -> str:
 def main() -> None:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
     parser.add_argument("db", nargs="?", type=Path, default=DEFAULT_DB)
+    parser.add_argument("--top", type=int, metavar="N", help="tally verdicts on the N worst")
     args = parser.parse_args()
-    columns, saved = read(args.db)
+    ids, columns, saved, kept = read(args.db)
     defaults = Settings.model_construct()  # no .env: the field defaults
     weights = saved or dict(defaults.quality_weights)
     total = len(columns.blur)
@@ -142,6 +161,44 @@ def main() -> None:
     )
     for reason, n in counted.reasons.items():
         print(f"  {reason:<26} {n:,}")
+
+    if args.top:
+        verdicts(ids, columns, current, kept, args.top)
+
+
+def worst_first(ids: np.ndarray, columns: Columns, rules: QualityRules) -> list[int]:
+    """The flagged rows, worst first, as the review queue orders them
+    (`photo_triage.api.quality.queue`): damaged, then by the lower of the composite
+    and one less the junk score, then by id."""
+    judged = judge_columns(columns, rules)
+    badness = np.fmin(judged.composite, 1.0 - np.nan_to_num(columns.junk_score, nan=0.0))
+    badness = np.where(columns.damaged, -1.0, badness)
+    flagged = np.flatnonzero(judged.flagged)
+    return [int(r) for r in flagged[np.lexsort((ids[flagged], badness[flagged]))]]
+
+
+def verdicts(
+    ids: np.ndarray, columns: Columns, rules: QualityRules, kept: set[int], top: int
+) -> None:
+    rows = worst_first(ids, columns, rules)[:top]
+    reasons = judge_columns(columns, rules).reasons
+    by_reason: dict[str, list[int]] = {}
+    for row in rows:
+        for reason in reasons.get(row, ()):
+            counts = by_reason.setdefault(reason, [0, 0])
+            counts[int(ids[row]) in kept] += 1
+    false_positives = sum(int(ids[r]) in kept for r in rows)
+    print(f"\nVerdicts on the {len(rows)} worst flagged (kept = false positive):")
+    right = len(rows) - false_positives
+    share = 100 * right / max(len(rows), 1)
+    print(f"  rightly flagged {right}, false positives {false_positives} ({share:.0f}% right)")
+    print(f"  {'reason':<26} {'right':>6} {'false':>6} {'right %':>8}")
+    for reason, (r, f) in sorted(by_reason.items(), key=lambda kv: -sum(kv[1])):
+        print(f"  {reason:<26} {r:>6} {f:>6} {100 * r / (r + f):>7.0f}%")
+    print("\nThe items, worst first, for the dev machine only (don't paste these):")
+    for n, row in enumerate(rows, 1):
+        mark = "kept" if int(ids[row]) in kept else ""
+        print(f"  {n:>3}. {LIGHTBOX.format(int(ids[row]))} {mark}")
 
 
 if __name__ == "__main__":

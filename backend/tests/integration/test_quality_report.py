@@ -11,7 +11,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import sessionmaker
 
 from photo_triage.db.engine import DB_FILENAME
-from photo_triage.db.models import Item, MediaType, Quality
+from photo_triage.db.models import Decision, Item, MediaType, Quality, Review, ReviewKind
 
 _SCRIPT = Path(__file__).parents[3] / "scripts" / "quality_report.py"
 _spec = importlib.util.spec_from_file_location("quality_report", _SCRIPT)
@@ -22,7 +22,7 @@ _spec.loader.exec_module(quality_report)
 AT = dt.datetime(2026, 12, 22, tzinfo=dt.UTC)
 
 
-def _add(engine: Engine, n: int, path: str, **signals: object) -> None:
+def _add(engine: Engine, n: int, path: str, **signals: object) -> int:
     with sessionmaker(engine).begin() as session:
         item = Item(
             content_hash=f"{n:064x}",
@@ -47,6 +47,7 @@ def _add(engine: Engine, n: int, path: str, **signals: object) -> None:
             "junk_score": 0.1,
         }
         session.add(Quality(item_id=item.id, **{**values, **signals}))
+        return item.id
 
 
 def test_prints_distributions_and_flagged_counts_and_no_paths(
@@ -76,3 +77,39 @@ def test_prints_distributions_and_flagged_counts_and_no_paths(
 def test_refuses_a_database_with_no_scores(migrated: Engine, tmp_path: Path) -> None:
     with pytest.raises(SystemExit, match="No scored items"):
         quality_report.read(tmp_path / "data" / DB_FILENAME)
+
+
+def test_top_tallies_kept_items_as_false_positives_by_reason(
+    migrated: Engine,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    receipt = _add(migrated, 1, "a/1.jpg", junk_score=0.99, junk_label="receipt")
+    screenshot = _add(migrated, 2, "a/2.jpg", junk_score=0.95, junk_label="screenshot")
+    _add(migrated, 3, "a/3.jpg", junk_score=0.9, junk_label="receipt", blur=0.1)
+    _add(migrated, 4, "a/4.jpg")  # not flagged
+    with sessionmaker(migrated).begin() as session:
+        session.add(
+            Review(
+                item_id=screenshot,
+                kind=ReviewKind.QUALITY,
+                decision=Decision.KEEP,
+                actor="anonymous",
+                decided_at=AT,
+            )
+        )
+    db = tmp_path / "data" / DB_FILENAME
+    monkeypatch.setattr(sys, "argv", ["quality_report.py", str(db), "--top", "2"])
+
+    quality_report.main()
+
+    out = capsys.readouterr().out
+    # The 2 worst: the receipt at 0.99, then the screenshot at 0.95 (kept).
+    assert "Verdicts on the 2 worst flagged" in out
+    assert "rightly flagged 1, false positives 1 (50% right)" in out
+    assert "likely receipt                  1      0     100%" in out
+    assert "likely screenshot               0      1       0%" in out
+    assert f"  1. http://localhost:8010/?item={receipt} \n" in out
+    assert f"  2. http://localhost:8010/?item={screenshot} kept" in out
+    assert "a/1.jpg" not in out
