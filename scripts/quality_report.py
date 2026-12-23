@@ -13,28 +13,26 @@ it) and prints numbers only, never a photo or a path, so its output can go in a 
   reason, worked out by `photo_triage.flagging` as the app does, with the weights
   in force (saved from the Tune panel, or `QUALITY_WEIGHTS`).
 
-With `--top N`, the verdicts on the N worst flagged items, in the review queue's
-order (kept items included, so the N stay the same as they're reviewed): each one
-kept on the Quality page is a false positive, the rest rightly flagged, by reason.
-It also lists the N, as dry-run lightbox links to work through, after the numbers.
-The links are for the dev machine: don't paste them anywhere.
-
-`--top N --keep P [P ...]` records your false positives: a Keep, through the dry
-run's API (`POST /api/quality/{id}/decide`), for the items at those positions in
-the list. The positions don't move as items are kept, since kept items stay in it.
-Keep only writes the dry run's database: its metadata writes are dry runs.
+With `--near junk` or `--near composite`, a sample near a cutoff, where a threshold
+is decided: a seeded random `SAMPLES` items scoring in the band around it, so the
+same items come back each run, listed by score as dry-run lightbox links to look
+at. The links are for the dev machine: don't paste them anywhere. Write the
+positions of the ones that really are junk (or, for the composite, really are
+poor photos) into a file, and `--verdicts FILE` adds, for each slice of the band,
+how many there are and the share really junk: what places the cutoff. For junk,
+by kind too. The verdict file is any whitespace- or comma-separated positions;
+`#` starts a comment.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import re
 import sqlite3
 import sys
-import urllib.error
-import urllib.request
-import uuid
 from collections import Counter
+from collections.abc import Sequence
 from pathlib import Path
 
 import numpy as np
@@ -48,23 +46,21 @@ QUALITY_THRESHOLDS = (0.25, 0.30, 0.35, 0.40, 0.45, 0.50)
 JUNK_THRESHOLDS = (0.5, 0.6, 0.7, 0.8, 0.9)
 
 
-DRY_RUN = "http://localhost:8010"
-"""The dry run's app (`DRY_RUN_PORT`'s default)."""
-LIGHTBOX = DRY_RUN + "/?item={}"
+LIGHTBOX = "http://localhost:8010/?item={}"
+"""An item in the dry run's lightbox (`DRY_RUN_PORT`'s default)."""
+
+SAMPLES = {"junk": (0.6, 0.8, 100), "composite": (0.3, 0.5, 50)}
+"""Each sample's band, low to high, and its size."""
+SEED = 179
+SLICE = 0.05
+"""The verdicts are counted in slices of the band this wide."""
 
 
-def read(db: Path) -> tuple[np.ndarray, Columns, dict[str, float] | None, set[int]]:
-    """The active items' ids and signals, scored or damaged; the saved weights if
-    any; and the items kept on the Quality page (a quality Keep not undone)."""
+def read(db: Path) -> tuple[np.ndarray, Columns, dict[str, float] | None]:
+    """The active items' ids and signals, scored or damaged, and the saved weights
+    if any."""
     connection = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
     try:
-        kept = {
-            r[0]
-            for r in connection.execute(
-                "SELECT item_id FROM reviews WHERE kind = 'quality' AND decision = 'keep' "
-                "AND undone_at IS NULL"
-            )
-        }
         rows = connection.execute(
             "SELECT items.id, items.damaged, quality.blur, quality.exposure, quality.resolution, "
             "quality.mean_brightness, quality.aesthetic, quality.junk_score, "
@@ -99,7 +95,7 @@ def read(db: Path) -> tuple[np.ndarray, Columns, dict[str, float] | None, set[in
     weights = None
     if saved is not None:
         weights = dict(check_weights(json.loads(saved[0])))
-    return np.array(ids, dtype=np.int64), columns, weights, kept
+    return np.array(ids, dtype=np.int64), columns, weights
 
 
 def percentiles(name: str, values: np.ndarray) -> str:
@@ -113,14 +109,12 @@ def percentiles(name: str, values: np.ndarray) -> str:
 def main() -> None:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
     parser.add_argument("db", nargs="?", type=Path, default=DEFAULT_DB)
-    parser.add_argument("--top", type=int, metavar="N", help="tally verdicts on the N worst")
-    parser.add_argument(
-        "--keep", type=int, nargs="+", metavar="P", help="keep the items at these positions"
-    )
+    parser.add_argument("--near", choices=sorted(SAMPLES), help="a sample near this cutoff")
+    parser.add_argument("--verdicts", type=Path, metavar="FILE", help="the really-junk positions")
     args = parser.parse_args()
-    if args.keep and not args.top:
-        parser.error("--keep needs --top, whose list the positions are in")
-    ids, columns, saved, kept = read(args.db)
+    if args.verdicts and not args.near:
+        parser.error("--verdicts needs --near, whose list the positions are in")
+    ids, columns, saved = read(args.db)
     defaults = Settings.model_construct()  # no .env: the field defaults
     weights = saved or dict(defaults.quality_weights)
     total = len(columns.blur)
@@ -175,68 +169,62 @@ def main() -> None:
     for reason, n in counted.reasons.items():
         print(f"  {reason:<26} {n:,}")
 
-    if args.keep:
-        rows = worst_first(ids, columns, current)[: args.top]
-        for position in args.keep:
-            if not 1 <= position <= len(rows):
-                sys.exit(f"No item {position} in the top {len(rows)}")
-            keep(int(ids[rows[position - 1]]))
-        ids, columns, saved, kept = read(args.db)
-    if args.top:
-        verdicts(ids, columns, current, kept, args.top)
+    if args.near:
+        values = composite if args.near == "composite" else columns.junk_score
+        rows = sample(values, args.near)
+        junk = None if args.verdicts is None else positions(args.verdicts, len(rows))
+        report_sample(args.near, rows, ids, values, columns.junk_label, junk)
 
 
-def keep(item_id: int) -> None:
-    """Keep an item through the dry run's API, as the Quality page would."""
-    body = json.dumps({"reviewer": uuid.uuid4().hex[:16], "action": "keep"}).encode()
-    request = urllib.request.Request(
-        f"{DRY_RUN}/api/quality/{item_id}/decide",
-        data=body,
-        headers={"Content-Type": "application/json"},
-        method="POST",
+def sample(values: np.ndarray, near: str) -> list[int]:
+    """`SAMPLES[near]` rows scoring in its band, seeded, sorted by score."""
+    low, high, size = SAMPLES[near]
+    in_band = np.flatnonzero((values >= low) & (values < high))
+    chosen = np.random.default_rng(SEED).choice(
+        in_band, size=min(size, len(in_band)), replace=False
     )
-    try:
-        with urllib.request.urlopen(request, timeout=30) as response:
-            response.read()
-    except urllib.error.HTTPError as e:
-        if e.code != 404:  # 404: already kept, so no longer waiting
-            sys.exit(f"Keeping item {item_id} failed: HTTP {e.code} {e.read().decode()}")
-    print(f"Kept item {item_id}")
+    return sorted((int(r) for r in chosen), key=lambda r: (float(values[r]), r))
 
 
-def worst_first(ids: np.ndarray, columns: Columns, rules: QualityRules) -> list[int]:
-    """The flagged rows, worst first, as the review queue orders them
-    (`photo_triage.api.quality.queue`): damaged, then by the lower of the composite
-    and one less the junk score, then by id."""
-    judged = judge_columns(columns, rules)
-    badness = np.fmin(judged.composite, 1.0 - np.nan_to_num(columns.junk_score, nan=0.0))
-    badness = np.where(columns.damaged, -1.0, badness)
-    flagged = np.flatnonzero(judged.flagged)
-    return [int(r) for r in flagged[np.lexsort((ids[flagged], badness[flagged]))]]
+def positions(path: Path, count: int) -> set[int]:
+    """The positions in a verdicts file, each from 1 to `count`."""
+    text = "\n".join(line.split("#", 1)[0] for line in path.read_text().splitlines())
+    found = {int(p) for p in re.split(r"[\s,]+", text) if p}
+    wrong = sorted(p for p in found if not 1 <= p <= count)
+    if wrong:
+        sys.exit(f"{path}: no position {wrong[0]} in a list of {count}")
+    return found
 
 
-def verdicts(
-    ids: np.ndarray, columns: Columns, rules: QualityRules, kept: set[int], top: int
+def report_sample(
+    near: str,
+    rows: list[int],
+    ids: np.ndarray,
+    values: np.ndarray,
+    labels: Sequence[str | None],
+    junk: set[int] | None,
 ) -> None:
-    rows = worst_first(ids, columns, rules)[:top]
-    reasons = judge_columns(columns, rules).reasons
-    by_reason: dict[str, list[int]] = {}
-    for row in rows:
-        for reason in reasons.get(row, ()):
-            counts = by_reason.setdefault(reason, [0, 0])
-            counts[int(ids[row]) in kept] += 1
-    false_positives = sum(int(ids[r]) in kept for r in rows)
-    print(f"\nVerdicts on the {len(rows)} worst flagged (kept = false positive):")
-    right = len(rows) - false_positives
-    share = 100 * right / max(len(rows), 1)
-    print(f"  rightly flagged {right}, false positives {false_positives} ({share:.0f}% right)")
-    print(f"  {'reason':<26} {'right':>6} {'false':>6} {'right %':>8}")
-    for reason, (r, f) in sorted(by_reason.items(), key=lambda kv: -sum(kv[1])):
-        print(f"  {reason:<26} {r:>6} {f:>6} {100 * r / (r + f):>7.0f}%")
-    print("\nThe items, worst first, for the dev machine only (don't paste these):")
+    low, high, _ = SAMPLES[near]
+    print(f"\nA sample near the {near} cutoff: {len(rows)} items scoring {low} to {high}.")
+    if junk is not None:
+        really = {rows[p - 1] for p in junk}
+        print(f"  really junk: {len(really)} of {len(rows)}")
+        print(f"  {'slice':<12} {'items':>6} {'junk':>6} {'junk %':>7}")
+        for start in np.arange(low, high - 1e-9, SLICE):
+            here = [r for r in rows if start <= values[r] < start + SLICE]
+            n = sum(r in really for r in here)
+            share = f"{100 * n / len(here):.0f}%" if here else "-"
+            print(f"  {start:.2f}-{start + SLICE:.2f}  {len(here):>6} {n:>6} {share:>7}")
+        if near == "junk":
+            print(f"  {'kind':<22} {'items':>6} {'junk':>6}")
+            for kind, n in Counter(labels[r] for r in rows).most_common():
+                hits = sum(r in really for r in rows if labels[r] == kind)
+                print(f"  {kind or '(none)':<22} {n:>6} {hits:>6}")
+    print("\nThe items, by score, for the dev machine only (don't paste these):")
     for n, row in enumerate(rows, 1):
-        mark = "kept" if int(ids[row]) in kept else ""
-        print(f"  {n:>3}. {LIGHTBOX.format(int(ids[row]))} {mark}")
+        kind = f" {labels[row]}" if near == "junk" else ""
+        mark = " junk" if junk is not None and n in junk else ""
+        print(f"  {n:>3}. {values[row]:.3f}{kind} {LIGHTBOX.format(int(ids[row]))}{mark}")
 
 
 if __name__ == "__main__":
