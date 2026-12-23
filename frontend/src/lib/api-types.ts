@@ -246,8 +246,8 @@ export interface paths {
     };
     /**
      * Points
-     * @description The current map layout as a compact binary array: item id, x, y, capture day
-     *     and media type per point.
+     * @description The current map layout as a compact binary array: item id, x, y, capture day,
+     *     media type and composite quality score per point.
      */
     get: operations["points_api_map_points_get"];
     put?: never;
