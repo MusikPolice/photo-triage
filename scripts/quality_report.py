@@ -13,6 +13,9 @@ it) and prints numbers only, never a photo or a path, so its output can go in a 
   reason, worked out by `photo_triage.flagging` as the app does, with the weights
   in force (saved from the Tune panel, or `QUALITY_WEIGHTS`).
 
+The junk sample uses the junk scores as they count (`flagging.junk_scores`), so a
+"blank frame" with edges, which isn't flagged, isn't in it.
+
 With `--near junk` or `--near composite`, a sample near a cutoff, where a threshold
 is decided: a seeded random `SAMPLES` items scoring in the band around it, so the
 same items come back each run, listed by score as dry-run lightbox links to look
@@ -37,7 +40,13 @@ from pathlib import Path
 
 import numpy as np
 
-from photo_triage.flagging import Columns, QualityRules, count_reasons, judge_columns
+from photo_triage.flagging import (
+    Columns,
+    QualityRules,
+    count_reasons,
+    judge_columns,
+    junk_scores,
+)
 from photo_triage.settings import QUALITY_SIGNALS, Settings, check_weights
 
 DEFAULT_DB = Path.home() / ".cache/photo-triage/dry-run/data/photo-triage.db"
@@ -129,6 +138,8 @@ def main() -> None:
         print(percentiles(name, values))
     print(percentiles("mean brightness", columns.mean_brightness))
     print(percentiles("junk score", columns.junk_score))
+    counted_junk = junk_scores(columns)
+    print(percentiles("junk, counted", counted_junk))
     composite = judge_columns(columns, QualityRules(weights, 0.0, 1.0)).composite
     print(percentiles("composite", composite))
     print(f"damaged          {int(columns.damaged.sum()):,}\n")
@@ -137,10 +148,11 @@ def main() -> None:
     print("Junk kinds (the likeliest for each item):")
     for kind, n in labels.most_common():
         print(f"  {kind or '(none)':<22} {n:,}")
-    junk = np.nan_to_num(columns.junk_score, nan=0.0)
+    gated = int(((np.nan_to_num(columns.junk_score, nan=0.0) > 0) & (counted_junk == 0)).sum())
+    print(f"Blank frames with edges, whose junk score doesn't count: {gated:,}")
     print(
-        "Above each junk threshold: "
-        + ", ".join(f"{t}: {int((junk > t).sum()):,}" for t in JUNK_THRESHOLDS)
+        "Above each junk threshold, as counted: "
+        + ", ".join(f"{t}: {int((counted_junk > t).sum()):,}" for t in JUNK_THRESHOLDS)
     )
     print()
 
@@ -170,7 +182,7 @@ def main() -> None:
         print(f"  {reason:<26} {n:,}")
 
     if args.near:
-        values = composite if args.near == "composite" else columns.junk_score
+        values = composite if args.near == "composite" else counted_junk
         rows = sample(values, args.near)
         junk = None if args.verdicts is None else positions(args.verdicts, len(rows))
         report_sample(args.near, rows, ids, values, columns.junk_label, junk)
