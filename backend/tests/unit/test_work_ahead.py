@@ -1,8 +1,18 @@
 """A stage's ETA counts the work queued ahead of it (`work_ahead`, plan §7, §6.11)."""
 
+import datetime as dt
+from pathlib import Path
+
 import pytest
 
-from photo_triage.api.activity import StageActivity, Throughputs, work_ahead
+from photo_triage.api.activity import (
+    StageActivity,
+    Throughputs,
+    library_eta,
+    work_ahead,
+)
+from photo_triage.quiet_hours import parse
+from photo_triage.settings import Settings
 from photo_triage.worker.queue import BATCH_STAGES, Stage
 
 
@@ -75,3 +85,48 @@ def test_stages_without_work_get_nothing_and_batch_stages_are_left_out() -> None
     ahead = work_ahead(rows, {Stage.SCAN: 60.0, Stage.CLIP: 10.0})
 
     assert ahead == {Stage.CLIP: (1.0, False)}
+
+
+# A Monday, 10:00 UTC.
+NOW = dt.datetime(2026, 12, 21, 10, tzinfo=dt.UTC)
+
+
+def test_the_library_estimate_sums_every_stage_s_work_through_quiet_hours(
+    tmp_path: Path,
+) -> None:
+    # 120 scans at 60/min (2 min) and 30 CLIP jobs at 10/min (3 min): 5 min of work.
+    rows = [_row(Stage.SCAN, 120), _row(Stage.CLIP, 30)]
+    ahead = work_ahead(rows, {Stage.SCAN: 60.0, Stage.CLIP: 10.0})
+    quiet = parse("Mon 10:02-11:00")
+    settings = Settings(photo_dir=tmp_path, worker_quiet_hours=quiet)
+
+    found = library_eta(settings, NOW, ahead)
+
+    # 2 minutes before the quiet hour, the other 3 after it.
+    assert found is not None
+    assert found.eta_at == dt.datetime(2026, 12, 21, 11, 3, tzinfo=dt.UTC)
+    assert found.eta_windows == 2
+    assert found.eta_is_minimum is False
+
+
+def test_the_library_estimate_without_quiet_hours_is_wall_clock(tmp_path: Path) -> None:
+    rows = [_row(Stage.SCAN, 120), _row(Stage.CLIP, 30)]
+    ahead = work_ahead(rows, {Stage.SCAN: 60.0, Stage.CLIP: 10.0})
+
+    found = library_eta(Settings(photo_dir=tmp_path), NOW, ahead)
+
+    assert found is not None
+    assert (found.eta_at, found.eta_windows) == (NOW + dt.timedelta(minutes=5), None)
+
+
+def test_the_library_estimate_is_a_minimum_without_every_stage_s_pace(tmp_path: Path) -> None:
+    rows = [_row(Stage.SCAN, 120), _row(Stage.CLIP, 30)]
+    settings = Settings(photo_dir=tmp_path)
+
+    partial = library_eta(settings, NOW, work_ahead(rows, {Stage.SCAN: 60.0}))
+    untimed = library_eta(settings, NOW, work_ahead(rows, {}))
+
+    assert partial is not None
+    assert (partial.eta_at, partial.eta_is_minimum) == (NOW + dt.timedelta(minutes=2), True)
+    assert untimed is None
+    assert library_eta(settings, NOW, {}) is None

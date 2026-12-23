@@ -144,7 +144,7 @@ export function formatSpan(ms: number, { locale }: Locale = {}): string {
  * "~23 working windows, done ~Dec 5 04:00" across several. When a stage ahead has
  * no pace yet, the estimate is a minimum: "3 h+ left", "done after …". Null
  * without an estimate (no throughput yet, nothing left, or paused or stopped). */
-export function formatEta(stage: StageActivity, now: Date, locale: Locale = {}): string | null {
+export function formatEta(stage: EtaFields, now: Date, locale: Locale = {}): string | null {
   if (stage.eta_at == null) return null;
   const at = new Date(stage.eta_at);
   const minimum = stage.eta_is_minimum;
@@ -158,6 +158,22 @@ export function formatEta(stage: StageActivity, now: Date, locale: Locale = {}):
   if (stage.eta_windows <= 1) return done;
   const windows = `${formatCount(stage.eta_windows, locale)}${minimum ? "+" : ""}`;
   return `~${windows} working windows, ${done}`;
+}
+
+/** The estimate fields a stage and the whole library share. */
+export type EtaFields = Pick<StageActivity, "eta_at" | "eta_windows" | "eta_is_minimum">;
+
+/** When the worker will be through all the work queued now, every stage's: "All
+ * queued work: ~5 h left", or with quiet hours "All queued work: ~23 working
+ * windows, done ~Dec 5 04:00". Null without an estimate. */
+export function libraryEta(
+  eta: EtaFields | null | undefined,
+  now: Date,
+  locale: Locale = {},
+): string | null {
+  if (eta == null) return null;
+  const text = formatEta(eta, now, locale);
+  return text === null ? null : `All queued work: ${text}`;
 }
 
 /** A working stage's pace and estimate, e.g. "350/min · ~3 h left". Null for a

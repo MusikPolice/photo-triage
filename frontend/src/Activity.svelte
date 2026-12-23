@@ -10,6 +10,7 @@
     formatPercent,
     fraction,
     groupStages,
+    libraryEta,
     stageCounts,
     stageName,
     stageRuns,
@@ -96,6 +97,14 @@
   {/if}
 
   <h2>Working</h2>
+  {@const library = libraryEta(activity.library_eta, now)}
+  {#if library !== null}
+    <p class="library">
+      {library}{#if activity.library_eta?.eta_is_minimum}<span class="muted">
+          · some stages have no pace yet</span
+        >{/if}
+    </p>
+  {/if}
   {#if groups.working.length === 0}
     <p class="muted">Nothing queued.</p>
   {:else}
@@ -201,6 +210,11 @@
 
   .failure {
     color: var(--alert);
+  }
+
+  .library {
+    margin: 0 0 0.75rem;
+    font-size: 0.875rem;
   }
 
   h2 {

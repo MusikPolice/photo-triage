@@ -607,6 +607,7 @@ export interface components {
       atlas_version: number | null;
       /** Layout Version */
       layout_version: number | null;
+      library_eta?: components["schemas"]["LibraryEta"] | null;
       /** Stages */
       stages: components["schemas"]["StageActivity"][];
       worker: components["schemas"]["WorkerActivity"];
@@ -704,6 +705,25 @@ export interface components {
       /** Reasons */
       reasons: string[];
       signals: components["schemas"]["QualitySignals"] | null;
+    };
+    /**
+     * LibraryEta
+     * @description When the worker will be through all the work queued now, every stage's
+     *     (plan §7): the stages share one worker, so each one's ETA alone understates it.
+     */
+    LibraryEta: {
+      /**
+       * Eta At
+       * Format: date-time
+       */
+      eta_at: string;
+      /**
+       * Eta Is Minimum
+       * @default false
+       */
+      eta_is_minimum: boolean;
+      /** Eta Windows */
+      eta_windows?: number | null;
     };
     /** LoggedWrite */
     LoggedWrite: {
