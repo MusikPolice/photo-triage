@@ -20,6 +20,7 @@ function points(ids: number[]): MapPoints {
     positions: new Float32Array(ids.length * 2),
     days: new Int32Array(ids.length),
     kinds: new Uint8Array(ids.length).fill(MediaKind.photo),
+    quality: new Uint8Array(ids.length),
   };
 }
 

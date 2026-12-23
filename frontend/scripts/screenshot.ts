@@ -149,7 +149,10 @@ async function launch(): Promise<Browser> {
 async function shoot(browser: Browser, url: string, outDir: string, options: ShotOptions) {
   mkdirSync(outDir, { recursive: true });
   for (const viewport of options.viewports) {
-    const context = await browser.newContext(VIEWPORTS[viewport]);
+    const context = await browser.newContext({
+      ...VIEWPORTS[viewport],
+      colorScheme: options.scheme,
+    });
     try {
       const page = await context.newPage();
       // Not "networkidle": the Activity page's event stream never goes quiet.

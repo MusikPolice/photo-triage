@@ -10,6 +10,7 @@ describe("parseShotArgs", () => {
       viewports: ["desktop", "phone"],
       clicks: [],
       wait: null,
+      scheme: "light",
       noop: 0,
       base: null,
     });
@@ -29,6 +30,8 @@ describe("parseShotArgs", () => {
       "phone",
       "--name",
       "resumed",
+      "--scheme",
+      "dark",
     ]);
     expect(options).toMatchObject({
       noop: 200,
@@ -36,6 +39,7 @@ describe("parseShotArgs", () => {
       clicks: ["text=Pause all", "text=Resume all"],
       viewports: ["phone"],
       name: "resumed",
+      scheme: "dark",
     });
   });
 
@@ -76,4 +80,8 @@ describe("file names", () => {
   it("adds the viewport", () => {
     expect(fileName("activity", "phone")).toBe("activity-phone.png");
   });
+});
+
+it("refuses a scheme other than light or dark", () => {
+  expect(() => parseShotArgs(["/", "--scheme", "sepia"])).toThrow(UsageError);
 });

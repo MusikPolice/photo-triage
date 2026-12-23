@@ -35,6 +35,9 @@ export async function waitUntilProcessed(request: APIRequestContext): Promise<Ac
 /** The map's test hook (LibraryMap.svelte, dev-reference §3). */
 export interface MapHook {
   version: number | null;
+  colourBy: string;
+  /** An item's dot colour by the colour-by overlay, before dimming. */
+  colourOf(itemId: number): [number, number, number] | null;
   zoom: number | null;
   atlasVersion: number | null;
   detail: "dots" | "thumbnails";

@@ -1,5 +1,5 @@
 /** What colours the map's dots (plan §6.4 "Color-by overlays"): nothing, the year
- * an item was taken, or its media type. Each colour is per theme, from the dataviz
+ * an item was taken, its media type, or its composite quality score. Each colour is per theme, from the dataviz
  * reference palette, validated for both surfaces and for colour blindness:
  *
  * - **Media type** is categorical: blue for photos, orange for videos, its first two
@@ -7,19 +7,24 @@
  * - **Year** is sequential: one blue ramp from the oldest year to the newest, darker
  *   for newer on the light theme and lighter for newer on the dark one. Its pale end
  *   clears 2:1 against each surface, so no dot fades into the background.
- * - **Unknown** dates are a neutral grey, named in the legend.
+ * - **Quality** is sequential on the same blue ramp, from the lowest composite score
+ *   (0) to the highest (1): one overlay shows at a time, so it needs no second hue.
+ * - **Unknown** dates, and items not scored yet, are a neutral grey, named in the
+ *   legend. It's apart from both ends of the ramp: ΔE 18.3 from the light theme's pale
+ *   end, 24.5 from the dark theme's dark end (dataviz validator, normal vision).
  *
  * Colour is the base layer: dimming for search and filters (later issues) applies
  * on top of it, so a dimmed dot stays dimmed whatever its colour. */
 
-import { MediaKind, NO_DAY, type MapPoints } from "./map-points";
+import { MediaKind, NO_DAY, NOT_SCORED, QUALITY_STEPS, type MapPoints } from "./map-points";
 
-export type ColourBy = "none" | "year" | "media";
-export const COLOUR_BY: readonly ColourBy[] = ["none", "year", "media"];
+export type ColourBy = "none" | "year" | "media" | "quality";
+export const COLOUR_BY: readonly ColourBy[] = ["none", "year", "media", "quality"];
 export const COLOUR_BY_LABELS: Record<ColourBy, string> = {
   none: "None",
   year: "Year",
   media: "Type",
+  quality: "Quality",
 };
 
 export type Theme = "light" | "dark";
@@ -59,7 +64,7 @@ export const MEDIA_COLOURS: Record<Theme, { photo: string; video: string }> = {
   dark: { photo: "#3987e5", video: "#d95926" },
 };
 
-export const UNKNOWN_COLOUR: Record<Theme, string> = { light: "#9a9fa6", dark: "#6b7076" };
+export const UNKNOWN_COLOUR: Record<Theme, string> = { light: "#7d8188", dark: "#8a8f96" };
 
 export function hexToRgb(hex: string): Rgb {
   const value = /^#([0-9a-f]{6})$/i.exec(hex)?.[1];
@@ -109,6 +114,13 @@ export function yearColour(year: number, range: YearRange, theme: Theme): Rgb {
   return rampColour(YEAR_RAMP[theme], span === 0 ? 1 : (year - range.first) / span);
 }
 
+/** A quality byte's colour: the ramp from 0 to 1, or the unknown grey when it isn't
+ * scored. */
+export function qualityColour(score: number, theme: Theme): Rgb {
+  if (score === NOT_SCORED) return hexToRgb(UNKNOWN_COLOUR[theme]);
+  return rampColour(YEAR_RAMP[theme], score / QUALITY_STEPS);
+}
+
 /** Every point's colour, as RGB triples for deck.gl's `getFillColor`. */
 export function pointColours(
   points: MapPoints,
@@ -128,6 +140,8 @@ export function pointColours(
     } else if (by === "year") {
       const year = yearOf(points.days[i] ?? NO_DAY);
       colour = year === null || range === null ? unknown : yearColour(year, range, theme);
+    } else if (by === "quality") {
+      colour = qualityColour(points.quality[i] ?? NOT_SCORED, theme);
     }
     out.set(colour, 3 * i);
   }
@@ -139,12 +153,14 @@ export type Legend =
   | { kind: "swatches"; entries: { label: string; colour: string }[] }
   | {
       kind: "ramp";
-      first: number;
-      last: number;
-      /** A CSS gradient, oldest on the left. */
+      first: string;
+      last: string;
+      /** A CSS gradient, oldest (or lowest) on the left. */
       gradient: string;
-      /** The grey of items with no date, if any are on the map. */
+      /** The grey of items with no date, or not scored, if any are on the map. */
       unknown: string | null;
+      /** What the grey means: "Unknown date", "Not scored". */
+      unknownLabel: string;
     };
 
 /** What the legend shows for `by`, given the points on the map. */
@@ -178,10 +194,22 @@ export function legend(points: MapPoints | null, by: ColourBy, theme: Theme): Le
     }
     return {
       kind: "ramp",
-      first: range.first,
-      last: range.last,
+      first: String(range.first),
+      last: String(range.last),
       gradient: `linear-gradient(to right, ${YEAR_RAMP[theme].join(", ")})`,
       unknown: undated ? UNKNOWN_COLOUR[theme] : null,
+      unknownLabel: "Unknown date",
+    };
+  }
+  if (by === "quality") {
+    const unscored = points !== null && points.quality.includes(NOT_SCORED);
+    return {
+      kind: "ramp",
+      first: "Low",
+      last: "High",
+      gradient: `linear-gradient(to right, ${YEAR_RAMP[theme].join(", ")})`,
+      unknown: unscored ? UNKNOWN_COLOUR[theme] : null,
+      unknownLabel: "Not scored",
     };
   }
   return { kind: "none" };

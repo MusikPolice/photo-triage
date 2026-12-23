@@ -61,6 +61,7 @@ function points(ids: number[], xy: [number, number][] = ids.map(() => [0, 0])): 
     positions: Float32Array.from(xy.flat()),
     days: new Int32Array(ids.length),
     kinds: new Uint8Array(ids.length).fill(MediaKind.photo),
+    quality: new Uint8Array(ids.length),
   };
 }
 
