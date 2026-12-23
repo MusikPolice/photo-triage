@@ -41,14 +41,19 @@ PROMPTS: tuple[tuple[str, str], ...] = (
     (ORDINARY, "a photo of people"),
     (ORDINARY, "a landscape photo"),
     (ORDINARY, "a photo of a room"),
-    ("screenshot", "a screenshot of a phone or computer screen"),
-    ("receipt", "a photo of a receipt"),
+    # Ordinary too: kinds of junk that flagged almost only ordinary photos. In a
+    # review of the real library's thumbnails scoring above 0.6, 3 of 73 taken for
+    # screenshots really were one, 2 of 106 for whiteboards and none of 236 for
+    # receipts (#179). Their prompts stay, so the pictures they draw don't go to
+    # the kinds that are flagged instead.
+    (ORDINARY, "a screenshot of a phone or computer screen"),
+    (ORDINARY, "a photo of a receipt"),
     ("document", "a photo of a document"),
-    ("whiteboard", "a photo of a whiteboard"),
+    (ORDINARY, "a photo of a whiteboard"),
     ("accidental shot", "an accidental photo taken in a pocket"),
     ("blank frame", "a blank, featureless photo"),
 )
-"""Each kind's label, as shown to the user, and its prompt: plan §6.8's six kinds of
+"""Each kind's label, as shown to the user, and its prompt: plan §6.8's three kinds of
 junk, and ordinary photos, which share the `ORDINARY` label."""
 
 LOGIT_SCALE = 100.0

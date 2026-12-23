@@ -11,7 +11,7 @@ from photo_triage.worker.queue import Stage
 from photo_triage.worker.stages import item_stages
 
 
-def test_the_prompts_name_the_plan_s_six_kinds_and_ordinary_photos() -> None:
+def test_the_prompts_name_the_plan_s_three_kinds_and_ordinary_photos() -> None:
     labels = [label for label, _ in PROMPTS]
     assert labels[0] == ORDINARY
     assert labels.count(ORDINARY) > 1  # the decoys
@@ -19,10 +19,7 @@ def test_the_prompts_name_the_plan_s_six_kinds_and_ordinary_photos() -> None:
     assert set(labels) == set(
         [
             ORDINARY,
-            "screenshot",
-            "receipt",
             "document",
-            "whiteboard",
             "accidental shot",
             "blank frame",
         ]

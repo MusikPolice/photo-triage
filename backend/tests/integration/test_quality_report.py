@@ -69,7 +69,7 @@ def test_prints_distributions_and_flagged_counts_and_no_paths(
     assert "composite" in out and "p50" in out
     assert "receipt" in out
     # The defaults flag the receipt only: the blurry one's composite is 0.42.
-    assert "At the defaults (quality 0.35, junk 0.7): 1 flagged, by reason:" in out
+    assert "At the defaults (quality 0.35, junk 0.6): 1 flagged, by reason:" in out
     assert "likely receipt" in out
     assert "private-name" not in out and "family/" not in out
 

@@ -202,9 +202,9 @@ Within a group, items are ranked by quality score to recommend the best keeper.
 | Exposure | Fraction of pixels clipped at 0 or 255; penalty beyond 2% either end. Also a penalty for a mean brightness that is very low or very high, since a dark photo often isn't clipped: sensor noise keeps its shadows off black |
 | Resolution | Megapixels, logistic curve centered at 2 MP |
 | Aesthetic | LAION aesthetic predictor (small MLP on CLIP embeddings) |
-| Junk | CLIP zero-shot vs. prompts: screenshot, receipt, document, whiteboard, accidental/pocket shot, blank frame, and ordinary photos: "a photo" plus decoys for ordinary pictures CLIP otherwise takes for junk (bright sky, overexposed, black and white, snow, white wall, people, landscape, room). A blank frame also has no edges: CLIP calls washed-out skies and greyscale photos blank frames too, so that kind counts only when the blur score is below 0.2 |
+| Junk | CLIP zero-shot vs. prompts: document, accidental/pocket shot, blank frame, and ordinary photos: "a photo" plus decoys for ordinary pictures CLIP otherwise takes for junk (bright sky, overexposed, black and white, snow, white wall, people, landscape, room). Screenshot, receipt and whiteboard prompts count as ordinary: on the real library almost everything they matched was an ordinary photo (#179), but their prompts still take those pictures from the kinds that are flagged. A blank frame also has no edges: CLIP calls washed-out skies and greyscale photos blank frames too, so that kind counts only when the blur score is below 0.2 |
 
-A composite score (weights configurable) plus junk probability decide entry into the queue (`QUALITY_THRESHOLD`, `JUNK_THRESHOLD`). Each flagged item displays **why** it was flagged ("blurry", "likely screenshot", "overexposed"), which also helps calibrate thresholds.
+A composite score (weights configurable) plus junk probability decide entry into the queue (`QUALITY_THRESHOLD`, `JUNK_THRESHOLD`). Each flagged item displays **why** it was flagged ("blurry", "likely document", "overexposed"), which also helps calibrate thresholds.
 
 **Tuning.** The Quality page's Tune panel has a slider for each weight and both thresholds. As they move, it previews how many items would be flagged, by reason, before anything is saved. Save stores the values for everyone, with the actor, in place of the environment's (§9), so the queue, the lightbox's reasons and the map's quality colouring all use them; the environment's values are the defaults, and Reset goes back to them.
 
@@ -418,7 +418,7 @@ Environment variables, documented in `.env.example`:
 | `MODELS_DIR` | `~/.cache/photo-triage/models` | Model weights: CLIP's ONNX export, InsightFace's and the aesthetic predictor's (in Docker: `/models`, bind-mounted read-only from a host folder) |
 | `QUALITY_WEIGHTS` | `blur=0.35,exposure=0.2,resolution=0.15,aesthetic=0.3` | Each signal's weight in the composite quality score, a weighted mean; an item with no aesthetic score is scored on the others. A default: the Quality page can override it (§6.8) |
 | `QUALITY_THRESHOLD` | `0.35` | Composite quality score below which items are flagged. A default: the Quality page can override it (§6.8) |
-| `JUNK_THRESHOLD` | `0.7` | Junk probability above which items are flagged. A default: the Quality page can override it (§6.8) |
+| `JUNK_THRESHOLD` | `0.6` | Junk probability above which items are flagged. A default: the Quality page can override it (§6.8) |
 | `DUPLICATE_SIMILARITY_THRESHOLD` | `0.98` | CLIP cosine similarity for duplicate linking |
 | `FACE_MIN_SIZE` | `40` | Minimum face size in pixels |
 | `FACE_MATCH_THRESHOLD` | *(tbd)* | Recognition distance threshold |
