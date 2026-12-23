@@ -63,27 +63,33 @@ class Stage(StrEnum):
 PRIORITY: dict[Stage, int] = {
     Stage.METADATA_WRITE: 0,
     Stage.WALK: 1,
-    Stage.SCAN: 1,
-    Stage.METADATA_READ: 1,
-    Stage.FRAMES: 2,  # a video's input to its thumbnails
-    Stage.THUMBNAIL: 2,
-    Stage.CLIP: 3,
-    Stage.QUALITY: 4,
-    Stage.FACES: 5,
-    Stage.RECOGNIZE: 5,
+    # Ahead of the scans still to do, so capture dates appear early in a first pass.
+    Stage.METADATA_READ: 2,
+    Stage.SCAN: 3,
+    Stage.FRAMES: 4,  # a video's input to its thumbnails
+    Stage.THUMBNAIL: 4,
+    Stage.CLIP: 5,
+    Stage.QUALITY: 6,
+    Stage.FACES: 7,
+    Stage.RECOGNIZE: 7,
     # The map's batch jobs, ahead of CLIP, so the map grows during a backfill.
-    Stage.LAYOUT: 2,
-    Stage.ATLASES: 2,
-    Stage.DUPLICATES: 6,  # batch
-    Stage.PURGE: 6,  # batch, daily
-    Stage.LLM_TAG: 7,
-    Stage.NOOP: 8,
+    Stage.LAYOUT: 4,
+    Stage.ATLASES: 4,
+    Stage.DUPLICATES: 8,  # batch
+    Stage.PURGE: 8,  # batch, daily
+    Stage.LLM_TAG: 9,
+    Stage.NOOP: 10,
 }
-"""Lower runs first: metadata writes > scan and reading metadata > thumbnails, layout
-and atlases > CLIP > quality > faces > duplicate grouping and the purge > LLM tagging, so the map
-and search become usable first, and the map grows while CLIP works through a
-backfill. A layout fit is queued only when one is due
-(`photo_triage.worker.layout_schedule`), so it costs CLIP little time."""
+"""Lower runs first: metadata writes > walk > reading metadata > scan > thumbnails,
+layout and atlases > CLIP > quality > faces > duplicate grouping and the purge > LLM
+tagging, so the map and search become usable first, and the map grows while CLIP
+works through a backfill. Reading metadata comes before the scans still to do, so an
+item's capture date is read soon after its scan rather than after the last scan. A
+layout fit is queued only when one is due (`photo_triage.worker.layout_schedule`),
+so it costs CLIP little time.
+
+Each job stores its priority when it's queued; a change here needs a migration that
+re-prioritises the open jobs, as `0023` does."""
 
 BATCH_STAGES = frozenset(
     {Stage.WALK, Stage.LAYOUT, Stage.DUPLICATES, Stage.PURGE, Stage.ATLASES, Stage.NOOP}

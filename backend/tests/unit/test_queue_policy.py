@@ -1,4 +1,6 @@
 import datetime as dt
+import importlib.util
+from pathlib import Path
 
 from photo_triage.worker.queue import (
     LAST_ERROR_MAX_CHARS,
@@ -14,10 +16,13 @@ def test_every_stage_has_a_priority() -> None:
 
 
 def test_stage_priorities_follow_the_plan() -> None:
-    # plan §6.11: metadata writes > scan > thumbnails, layout and atlases > CLIP >
-    # quality > faces > duplicate grouping > LLM tagging. Lower runs first.
+    # plan §6.11: metadata writes > walk > metadata reads > scan > thumbnails, layout
+    # and atlases > CLIP > quality > faces > duplicate grouping > LLM tagging. Lower
+    # runs first.
     plan_order = [
         [Stage.METADATA_WRITE],
+        [Stage.WALK],
+        [Stage.METADATA_READ],
         [Stage.SCAN],
         [Stage.THUMBNAIL, Stage.LAYOUT, Stage.ATLASES],
         [Stage.CLIP],
@@ -62,3 +67,17 @@ def test_long_errors_keep_their_end() -> None:
     assert len(text) == LAST_ERROR_MAX_CHARS
     assert text.startswith("…")
     assert text.endswith(" the end")
+
+
+def test_the_latest_priority_migration_matches_the_priorities() -> None:
+    # Each job stores its priority, so a change to PRIORITY needs a migration that
+    # re-prioritises the jobs already queued.
+    path = Path(__file__).parents[2] / (
+        "src/photo_triage/db/migrations/versions/0023_metadata_reads_before_scans.py"
+    )
+    spec = importlib.util.spec_from_file_location("priority_migration", path)
+    assert spec is not None and spec.loader is not None
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+
+    assert {stage.value: n for stage, n in PRIORITY.items()} == migration.AFTER
