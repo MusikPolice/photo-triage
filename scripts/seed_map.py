@@ -8,8 +8,9 @@ DATA_DIR and PHOTO_DIR from the environment, and refuses a database that already
 has items or a library that has files, so it can't mix made-up items into a real
 one.
 
-The items fall into clusters, as CLIP groups photos, with capture years and media
-types for the colour overlays. Each thumbnail is a small landscape with noise, so
+The items fall into clusters, as CLIP groups photos, with capture years, media
+types and quality signals for the colour overlays (one item in `UNSCORED_EVERY`
+isn't scored). Each thumbnail is a small landscape with noise, so
 the atlas sheets come out the size real photos' do (`NOISE`). One item in
 50 gets no thumbnail and stays a dot, as an item whose thumbnail failed does.
 """
@@ -25,7 +26,7 @@ from PIL import Image, ImageDraw
 from sqlalchemy.orm import Session, sessionmaker
 
 from photo_triage.db.engine import open_database
-from photo_triage.db.models import Item, ItemStatus, Layout, MediaType
+from photo_triage.db.models import Item, ItemStatus, Layout, MediaType, Quality
 from photo_triage.pipeline import atlases
 from photo_triage.pipeline.thumbnails import Thumbnail, encode, thumbnail_path
 from photo_triage.settings import load_settings
@@ -34,6 +35,7 @@ CLUSTERS = 40
 SPREAD = 0.035
 """Each cluster's standard deviation, on a map 1 wide."""
 NO_THUMBNAIL_EVERY = 50
+UNSCORED_EVERY = 30
 VIDEO_FRACTION = 0.08
 UNDATED_FRACTION = 0.03
 SHAPES = [(64, 48), (48, 64), (64, 64), (64, 36)]
@@ -93,6 +95,29 @@ def main(count: int) -> None:
             [
                 {"layout_version": 1, "item_id": i + 1, "x": float(x), "y": float(y)}
                 for i, (x, y) in enumerate(xy)
+            ],
+        )
+        # Their own generator, so the items and thumbnails stay as they were.
+        scores = np.random.default_rng(177)
+        base = scores.beta(4, 2, CLUSTERS)
+        signal = np.clip(base[cluster][:, None] + scores.normal(scale=0.15, size=(count, 4)), 0, 1)
+        session.execute(
+            sa.insert(Quality),
+            [
+                {
+                    "item_id": i + 1,
+                    "blur": float(signal[i, 0]),
+                    "exposure": float(signal[i, 1]),
+                    "resolution": float(signal[i, 2]),
+                    "aesthetic": float(signal[i, 3]),
+                    "dark_clipped_fraction": 0.0,
+                    "bright_clipped_fraction": 0.0,
+                    "mean_brightness": 0.5,
+                    "junk_label": None,
+                    "junk_score": None,
+                }
+                for i in range(count)
+                if i % UNSCORED_EVERY != 1
             ],
         )
     print(f"{count} items and a layout in {time.monotonic() - started_s:.0f} s", flush=True)

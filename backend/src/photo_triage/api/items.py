@@ -26,10 +26,11 @@ from starlette.types import Receive, Scope, Send
 from photo_triage.api.deps import DbSession, get_settings, get_similarity
 from photo_triage.api.similarity import Similarity
 from photo_triage.db.models import Item, ItemStatus, MediaType, Quality, Tag
-from photo_triage.flagging import QualityRules, Scores, judge, quality_rules
+from photo_triage.flagging import QualityRules, Scores, judge
 from photo_triage.pipeline import viewing
 from photo_triage.pipeline.thumbnails import MAP_SIZE, Thumbnail, thumbnail_path
 from photo_triage.settings import Settings
+from photo_triage.tuning import rules_in_force
 
 logger = logging.getLogger(__name__)
 
@@ -188,7 +189,7 @@ def details(
         file_size_bytes=item.file_size_bytes,
         damaged=item.damaged,
         tags=tags,
-        quality=item_quality(session, item, quality_rules(settings)),
+        quality=item_quality(session, item, rules_in_force(session, settings)),
     )
 
 

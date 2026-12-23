@@ -96,6 +96,21 @@ def test_claim_takes_highest_priority_then_oldest(
     assert claimed == [write, clip_old, clip_new, batch, llm, None]
 
 
+def test_a_metadata_read_is_claimed_before_older_scans(
+    queue: JobQueue, session: Session, clock: FakeClock
+) -> None:
+    # A first pass: the walk queued every scan; the first scan queued its item's read.
+    a, b, c = _items(session, 3)
+    scans = [queue.enqueue(session, Stage.SCAN, item) for item in (a, b, c)]
+    clock.advance(dt.timedelta(seconds=1))
+    read = queue.enqueue(session, Stage.METADATA_READ, a)
+    clock.advance(dt.timedelta(seconds=1))
+    walk = queue.enqueue(session, Stage.WALK)
+
+    claimed = [_claim_id(queue, session) for _ in range(5)]
+    assert claimed == [walk, read, *scans]
+
+
 def test_claim_marks_the_job_running(queue: JobQueue, session: Session, clock: FakeClock) -> None:
     (item,) = _items(session, 1)
     job_id = queue.enqueue(session, Stage.SCAN, item)

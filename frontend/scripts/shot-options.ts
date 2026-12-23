@@ -28,6 +28,7 @@ scratch stack for this shot alone and stops it afterwards.
   --click SELECTOR     click an element first; repeat to click several, in order
   --viewport desktop|phone
                        just one of the two
+  --scheme light|dark  the colour scheme the page sees (default: light)
   --name NAME          file name stem (default: from PATH, e.g. "activity")
   --base URL           a server that's already running, e.g. your \`just dev\`
                        (${DEFAULT_BASE}). Its screenshots go to .screenshots/local/,
@@ -39,6 +40,7 @@ export interface ShotOptions {
   viewports: Viewport[];
   clicks: string[];
   wait: string | null;
+  scheme: "light" | "dark";
   noop: number;
   base: string | null;
 }
@@ -71,6 +73,7 @@ export function parseShotArgs(argv: string[]): ShotOptions {
         wait: { type: "string" },
         click: { type: "string", multiple: true },
         viewport: { type: "string" },
+        scheme: { type: "string" },
         name: { type: "string" },
         base: { type: "string" },
       },
@@ -91,6 +94,11 @@ export function parseShotArgs(argv: string[]): ShotOptions {
       throw new UsageError(`--viewport is desktop or phone, not ${values.viewport}`);
     }
     viewports = [values.viewport];
+  }
+
+  const scheme = values.scheme ?? "light";
+  if (scheme !== "light" && scheme !== "dark") {
+    throw new UsageError(`--scheme is light or dark, not ${scheme}`);
   }
 
   let noop = 0;
@@ -120,6 +128,7 @@ export function parseShotArgs(argv: string[]): ShotOptions {
     viewports,
     clicks: values.click ?? [],
     wait: values.wait ?? null,
+    scheme,
     noop,
     base: base?.replace(/\/+$/, "") ?? null,
   };

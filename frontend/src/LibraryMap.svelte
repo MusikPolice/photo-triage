@@ -559,6 +559,8 @@
 
   /** The dots' layer, rebuilt only when the points or their colours change. */
   let dots: ScatterplotLayer | null = null;
+  /** The dots' colours by the overlay, before dimming: for the test hook. */
+  let baseColours: Uint8Array | null = null;
   /** The matches' layer, with a search. */
   let matches: ScatterplotLayer<number> | null = null;
   /** The selection's rings, with a selection. */
@@ -589,10 +591,9 @@
     if (parent === null || shown === null || shown.count === 0) return;
     // Read here, so a change of any redraws the dots.
     const found = highlighted;
-    const colours = shade(
-      pointColours(shown, colourBy, theme, cssColour(parent, "--map-dot")),
-      found?.mask ?? null,
-    );
+    const base = pointColours(shown, colourBy, theme, cssColour(parent, "--map-dot"));
+    baseColours = base;
+    const colours = shade(base, found?.mask ?? null);
     dots = dotsLayer(shown, colours);
     matches =
       found?.matches == null
@@ -699,6 +700,14 @@
       },
       get colourBy() {
         return colourBy;
+      },
+      /** An item's dot colour by the colour-by overlay, as [r, g, b], before search
+       * and filters dim it; null if it isn't on the map. */
+      colourOf(itemId: number): [number, number, number] | null {
+        if (points === null || baseColours === null) return null;
+        const i = points.ids.indexOf(itemId);
+        if (i < 0 || baseColours.length < 3 * (i + 1)) return null;
+        return [baseColours[3 * i] ?? 0, baseColours[3 * i + 1] ?? 0, baseColours[3 * i + 2] ?? 0];
       },
       /** Whether the lasso is offered: on desktop, not on a phone. */
       get lassoAvailable() {
@@ -842,7 +851,8 @@
           {#if shownLegend.unknown !== null}
             <ul>
               <li>
-                <span class="swatch" style:background={shownLegend.unknown}></span>Unknown date
+                <span class="swatch" style:background={shownLegend.unknown}
+                ></span>{shownLegend.unknownLabel}
               </li>
             </ul>
           {/if}

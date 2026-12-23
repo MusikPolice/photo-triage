@@ -161,6 +161,10 @@ def test_logs_the_backup_and_each_migration_at_info(
         "Applied migration 0019: reviews, duplicate group leases, and items' reviewed markers",
         "Applied migration 0020: quality signals per item",
         "Applied migration 0021: quality review: leases, and undone decisions",
+        "Applied migration 0022: quality settings: weights and thresholds saved from the "
+        "Quality page",
+        "Applied migration 0023: jobs: metadata reads ahead of scans, re-prioritising the "
+        "open jobs",
         f"The database is at revision {head_revision()}",
     ]
 

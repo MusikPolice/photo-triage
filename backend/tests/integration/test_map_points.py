@@ -13,7 +13,7 @@ from sqlalchemy.orm import sessionmaker
 
 from photo_triage.api import map_points
 from photo_triage.api.app import create_app
-from photo_triage.db.models import Item, ItemStatus, Layout, MediaType
+from photo_triage.db.models import Item, ItemStatus, Layout, MediaType, Quality
 from photo_triage.ml import FakeClip
 from photo_triage.settings import Settings
 from photo_triage.worker.__main__ import main
@@ -29,13 +29,14 @@ class Points:
     def __init__(self, body: bytes) -> None:
         magic, self.format, reserved, self.version, count = struct.unpack_from("<4sHHII", body)
         assert (magic, reserved) == (b"PTMP", 0)
-        assert len(body) == 16 + 17 * count
+        assert len(body) == 16 + 18 * count
         columns = np.frombuffer(body, dtype="<u4", count=count, offset=16)
         self.ids = [int(i) for i in columns]
         self.x = np.frombuffer(body, dtype="<f4", count=count, offset=16 + 4 * count)
         self.y = np.frombuffer(body, dtype="<f4", count=count, offset=16 + 8 * count)
         self.days = np.frombuffer(body, dtype="<i4", count=count, offset=16 + 12 * count)
         self.kinds = np.frombuffer(body, dtype="u1", count=count, offset=16 + 16 * count)
+        self.quality = np.frombuffer(body, dtype="u1", count=count, offset=16 + 17 * count)
 
 
 @pytest.fixture
@@ -82,7 +83,7 @@ async def _points(client: AsyncClient) -> Points:
 
 async def test_with_no_layout_there_are_no_points(client: AsyncClient) -> None:
     points = await _points(client)
-    assert (points.format, points.version, points.ids) == (1, 0, [])
+    assert (points.format, points.version, points.ids) == (2, 0, [])
 
 
 async def test_each_point_has_its_id_place_day_and_type(
@@ -137,9 +138,66 @@ async def test_an_unchanged_layout_is_a_304(client: AsyncClient, migrated: Engin
     assert changed.headers["etag"] != etag
 
 
-def test_100k_points_come_to_under_2_mb() -> None:
-    rows = [(n, 0.5, 0.5, START, MediaType.PHOTO) for n in range(100_000)]
-    assert len(map_points.encode(1, rows)) <= 2_000_000
+def test_100k_points_come_to_under_2_mb_a_byte_a_point_more_for_quality() -> None:
+    weights = {"blur": 0.35, "exposure": 0.2, "resolution": 0.15, "aesthetic": 0.3}
+    rows = [(n, 0.5, 0.5, START, MediaType.PHOTO, 0.9, 1.0, 0.9, 0.7) for n in range(100_000)]
+    body = map_points.encode(1, rows, weights)
+    assert len(body) <= 2_000_000
+    # The quality column is all the format added: one byte a point over 17.
+    assert len(body) == 16 + 18 * 100_000
+
+
+def _score(engine: Engine, item_id: int, blur: float, aesthetic: float | None = 0.5) -> None:
+    with sessionmaker(engine).begin() as session:
+        session.merge(
+            Quality(
+                item_id=item_id,
+                blur=blur,
+                exposure=1.0,
+                resolution=1.0,
+                dark_clipped_fraction=0.0,
+                bright_clipped_fraction=0.0,
+                mean_brightness=0.5,
+                aesthetic=aesthetic,
+                junk_label=None,
+                junk_score=None,
+            )
+        )
+
+
+async def test_each_point_has_its_composite_by_the_weights_in_force(
+    client: AsyncClient, migrated: Engine
+) -> None:
+    sharp, blurry, _unscored, no_aesthetic = _add(migrated, 4)
+    _score(migrated, sharp, 1.0, aesthetic=1.0)
+    _score(migrated, blurry, 0.0)
+    _score(migrated, no_aesthetic, 0.0, aesthetic=None)
+
+    points = await _points(client)
+
+    # The defaults: blur 0.35, exposure 0.2, resolution 0.15, aesthetic 0.3.
+    # blurry: (0.2 + 0.15 + 0.15) / 1 = 0.5; no_aesthetic: 0.35 / 0.7 = 0.5.
+    assert points.quality.tolist() == [254, 127, map_points.NOT_SCORED, 127]
+
+    # Saved weights that count only blur.
+    weights = {"blur": 1, "exposure": 0, "resolution": 0, "aesthetic": 0}
+    saved = await client.put(
+        "/api/quality/settings",
+        json={"weights": weights, "quality_threshold": 0.35, "junk_threshold": 0.7},
+    )
+    assert saved.status_code == 200, saved.text
+
+    assert (await _points(client)).quality.tolist() == [254, 0, map_points.NOT_SCORED, 0]
+
+
+async def test_a_new_score_changes_the_etag(client: AsyncClient, migrated: Engine) -> None:
+    [item] = _add(migrated, 1)
+    first = await client.get("/api/map/points")
+    _score(migrated, item, 0.5)
+
+    again = await client.get("/api/map/points", headers={"If-None-Match": first.headers["etag"]})
+
+    assert again.status_code == 200
 
 
 def test_reading_the_points_uses_the_layouts_primary_key(migrated: Engine) -> None:
