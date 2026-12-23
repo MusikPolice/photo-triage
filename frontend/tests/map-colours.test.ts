@@ -5,6 +5,7 @@ import {
   legend,
   MEDIA_COLOURS,
   pointColours,
+  qualityColour,
   rampColour,
   UNKNOWN_COLOUR,
   YEAR_RAMP,
@@ -14,12 +15,22 @@ import {
   type Rgb,
   type Theme,
 } from "../src/lib/map-colours";
-import { MediaKind, NO_DAY, type MapPoints } from "../src/lib/map-points";
+import {
+  MediaKind,
+  NO_DAY,
+  NOT_SCORED,
+  QUALITY_STEPS,
+  type MapPoints,
+} from "../src/lib/map-points";
 
 const day = (iso: string) => Date.parse(`${iso}T00:00:00Z`) / 86_400_000;
 const PLAIN: Rgb = [1, 2, 3];
 
-function points(days: number[], kinds: number[] = days.map(() => MediaKind.photo)): MapPoints {
+function points(
+  days: number[],
+  kinds: number[] = days.map(() => MediaKind.photo),
+  quality: number[] = days.map(() => NOT_SCORED),
+): MapPoints {
   return {
     version: 1,
     count: days.length,
@@ -27,6 +38,7 @@ function points(days: number[], kinds: number[] = days.map(() => MediaKind.photo
     positions: new Float32Array(days.length * 2),
     days: Int32Array.from(days),
     kinds: Uint8Array.from(kinds),
+    quality: Uint8Array.from(quality),
   };
 }
 
@@ -133,9 +145,10 @@ describe("legend", () => {
 
     expect(key).toMatchObject({
       kind: "ramp",
-      first: 2004,
-      last: 2014,
+      first: "2004",
+      last: "2014",
       unknown: UNKNOWN_COLOUR.light,
+      unknownLabel: "Unknown date",
     });
     if (key.kind !== "ramp") throw new Error("Not a ramp");
     // The same steps the dots are drawn from, oldest first.
@@ -161,5 +174,43 @@ describe("legend", () => {
   it("is empty with none, or before the points load", () => {
     expect(legend(points([0]), "none", "light")).toEqual({ kind: "none" });
     expect(legend(null, "year", "light")).toEqual({ kind: "none" });
+  });
+});
+
+describe("quality", () => {
+  const themes: Theme[] = ["light", "dark"];
+
+  it.each(themes)("runs the ramp from the lowest score to the highest, %s", (theme) => {
+    const ramp = YEAR_RAMP[theme];
+    expect(qualityColour(0, theme)).toEqual(hexToRgb(ramp[0] ?? ""));
+    expect(qualityColour(QUALITY_STEPS, theme)).toEqual(hexToRgb(ramp.at(-1) ?? ""));
+    expect(qualityColour(NOT_SCORED, theme)).toEqual(hexToRgb(UNKNOWN_COLOUR[theme]));
+  });
+
+  it("colours each point by its score, and the unscored grey", () => {
+    const shown = points([NO_DAY, NO_DAY, NO_DAY], undefined, [0, QUALITY_STEPS, NOT_SCORED]);
+    const colours = pointColours(shown, "quality", "dark", PLAIN);
+    expect(colourAt(colours, 0)).toEqual([...hexToRgb(YEAR_RAMP.dark[0] ?? "")]);
+    expect(colourAt(colours, 1)).toEqual([...hexToRgb(YEAR_RAMP.dark.at(-1) ?? "")]);
+    expect(colourAt(colours, 2)).toEqual([...hexToRgb(UNKNOWN_COLOUR.dark)]);
+  });
+
+  it("labels its legend Low to High, with the grey only when something isn't scored", () => {
+    const some = points([NO_DAY, NO_DAY], undefined, [10, NOT_SCORED]);
+    expect(legend(some, "quality", "light")).toMatchObject({
+      kind: "ramp",
+      first: "Low",
+      last: "High",
+      unknown: UNKNOWN_COLOUR.light,
+      unknownLabel: "Not scored",
+    });
+    const all = points([NO_DAY], undefined, [10]);
+    expect(legend(all, "quality", "dark")).toMatchObject({ kind: "ramp", unknown: null });
+  });
+
+  it("keeps the unknown grey apart from both ends of the ramp", () => {
+    // The validated pair (dataviz validator, normal vision ΔE ≥ 15): pinned here so
+    // a change to either is a deliberate one.
+    expect(UNKNOWN_COLOUR).toEqual({ light: "#7d8188", dark: "#8a8f96" });
   });
 });

@@ -7,6 +7,7 @@ import {
   FIT_MARGIN,
   idsWithin,
   NO_DAY,
+  NOT_SCORED,
   PointsFormatError,
   POINTS_URL,
   viewBounds,
@@ -19,12 +20,13 @@ interface Point {
   y: number;
   day: number;
   kind: number;
+  quality: number;
 }
 
 /** The array as `photo_triage.api.map_points.encode` writes it. */
-function encode(version: number, points: Point[], format = 1): ArrayBuffer {
+function encode(version: number, points: Point[], format = 2): ArrayBuffer {
   const n = points.length;
-  const buffer = new ArrayBuffer(16 + 17 * n);
+  const buffer = new ArrayBuffer(16 + 18 * n);
   const view = new DataView(buffer);
   new Uint8Array(buffer).set(new TextEncoder().encode("PTMP"));
   view.setUint16(4, format, true);
@@ -36,14 +38,15 @@ function encode(version: number, points: Point[], format = 1): ArrayBuffer {
     view.setFloat32(16 + 8 * n + 4 * i, p.y, true);
     view.setInt32(16 + 12 * n + 4 * i, p.day, true);
     view.setUint8(16 + 16 * n + i, p.kind);
+    view.setUint8(16 + 17 * n + i, p.quality);
   });
   return buffer;
 }
 
 const POINTS: Point[] = [
-  { id: 3, x: 0, y: 0.25, day: 17_971, kind: 0 },
-  { id: 7, x: 1, y: 0.5, day: NO_DAY, kind: 1 },
-  { id: 12, x: 0.5, y: 0.75, day: -1, kind: 0 },
+  { id: 3, x: 0, y: 0.25, day: 17_971, kind: 0, quality: 254 },
+  { id: 7, x: 1, y: 0.5, day: NO_DAY, kind: 1, quality: NOT_SCORED },
+  { id: 12, x: 0.5, y: 0.75, day: -1, kind: 0, quality: 0 },
 ];
 
 describe("decodePoints", () => {
@@ -56,6 +59,7 @@ describe("decodePoints", () => {
     expect([...points.positions]).toEqual([0, 0.25, 1, 0.5, 0.5, 0.75]);
     expect([...points.days]).toEqual([17_971, NO_DAY, -1]);
     expect([...points.kinds]).toEqual([0, 1, 0]);
+    expect([...points.quality]).toEqual([254, NOT_SCORED, 0]);
   });
 
   it("reads an empty layout", () => {
@@ -65,7 +69,7 @@ describe("decodePoints", () => {
 
   it.each([
     ["too short", new ArrayBuffer(8)],
-    ["another format", encode(1, POINTS, 2)],
+    ["another format", encode(1, POINTS, 1)],
     ["the wrong length", encode(1, POINTS).slice(0, -1)],
     ["not a points array", new TextEncoder().encode("<html>not this at all</html>").buffer],
   ])("rejects %s", (_, buffer) => {
@@ -132,6 +136,7 @@ describe("fitView", () => {
           y: given[2 * i + 1] ?? 0,
           day: 0,
           kind: 0,
+          quality: 0,
         })),
       ),
     );
@@ -172,6 +177,7 @@ describe("withoutIds", () => {
     expect([...shown.positions]).toEqual([0, 0.25, 0.5, 0.75]);
     expect([...shown.days]).toEqual([17_971, -1]);
     expect([...shown.kinds]).toEqual([0, 0]);
+    expect([...shown.quality]).toEqual([254, 0]);
   });
 
   it("is the same points when nothing hidden is on the map", () => {

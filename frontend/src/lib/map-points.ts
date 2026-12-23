@@ -4,14 +4,19 @@
 
 export const POINTS_URL = "/api/map/points";
 export const MAGIC = "PTMP";
-export const FORMAT_VERSION = 1;
+export const FORMAT_VERSION = 2;
 const HEADER_BYTES = 16;
-const BYTES_PER_POINT = 17;
+const BYTES_PER_POINT = 18;
 
 /** The capture day of an item with no capture time. */
 export const NO_DAY = -(2 ** 31);
 
 export const MediaKind = { photo: 0, video: 1 } as const;
+
+/** A composite quality score of 1, in the quality column; 0 is 0. */
+export const QUALITY_STEPS = 254;
+/** The quality byte of an item with no composite yet. */
+export const NOT_SCORED = 255;
 
 export interface MapPoints {
   /** The layout version, or 0 before the first layout. */
@@ -24,6 +29,9 @@ export interface MapPoints {
   days: Int32Array;
   /** `MediaKind` of each point. */
   kinds: Uint8Array;
+  /** Each composite quality score, 0 to `QUALITY_STEPS` for 0 to 1, by the weights
+   * in force, or `NOT_SCORED`. */
+  quality: Uint8Array;
 }
 
 export class PointsFormatError extends Error {}
@@ -58,6 +66,7 @@ export function decodePoints(buffer: ArrayBuffer): MapPoints {
     positions,
     days: new Int32Array(buffer, column(3), count),
     kinds: new Uint8Array(buffer, column(4), count),
+    quality: new Uint8Array(buffer, column(4) + count, count),
   };
 }
 
@@ -174,6 +183,7 @@ export function withoutIds(points: MapPoints, hidden: ReadonlySet<number>): MapP
     positions: new Float32Array(2 * count),
     days: new Int32Array(count),
     kinds: new Uint8Array(count),
+    quality: new Uint8Array(count),
   };
   kept.forEach((from, to) => {
     out.ids[to] = points.ids[from] ?? 0;
@@ -181,6 +191,7 @@ export function withoutIds(points: MapPoints, hidden: ReadonlySet<number>): MapP
     out.positions[2 * to + 1] = points.positions[2 * from + 1] ?? 0;
     out.days[to] = points.days[from] ?? 0;
     out.kinds[to] = points.kinds[from] ?? 0;
+    out.quality[to] = points.quality[from] ?? NOT_SCORED;
   });
   return out;
 }

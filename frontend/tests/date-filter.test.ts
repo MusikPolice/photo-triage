@@ -26,6 +26,7 @@ function points(days: number[]): MapPoints {
     positions: new Float32Array(days.length * 2),
     days: Int32Array.from(days),
     kinds: new Uint8Array(days.length).fill(MediaKind.photo),
+    quality: new Uint8Array(days.length),
   };
 }
 
