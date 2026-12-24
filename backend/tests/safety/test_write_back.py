@@ -50,7 +50,7 @@ def processed(
                 actor="safety",
                 now=utc_now(),
             )
-    assert len(items) == 30  # every tier-1 file but the PNG
+    assert len(items) == 44  # every tier-1 file but the PNG and faces/SOURCES.md
     return items
 
 

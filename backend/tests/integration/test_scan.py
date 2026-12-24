@@ -25,9 +25,9 @@ from photo_triage.worker.stages import build_runners, item_stages
 
 START = dt.datetime(2026, 10, 18, 2, tzinfo=dt.UTC)
 
-SUPPORTED = 29
-"""Tier-1 fixtures the scanner registers: all 31 but the PNG and the truncated JPEG,
-which fails its scan."""
+SUPPORTED = 43
+"""Tier-1 fixtures the scanner registers: all 46 but the PNG, faces/SOURCES.md and the
+truncated JPEG, which fails its scan."""
 
 
 class Clock:

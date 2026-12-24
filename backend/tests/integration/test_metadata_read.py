@@ -66,6 +66,21 @@ EXPECTED: dict[str, tuple[int, int, float | None, dt.datetime | None]] = {
     "video/clip.mov": (320, 240, 3.0, dt.datetime(2024, 12, 1, 7)),
     "video/clip.mp4": (320, 240, 2.0, dt.datetime(2024, 12, 2, 8)),
     "video/keywords.mp4": (320, 240, 2.0, dt.datetime(2024, 12, 3, 9)),
+    # The face photos, cropped from NASA's (faces/SOURCES.md).
+    "faces/background-face.jpg": (375, 638, None, dt.datetime(2009, 9, 11, 12, 0, 1)),
+    "faces/whitson-2001.jpg": (410, 512, None, dt.datetime(2001, 11, 28, 12)),
+    "faces/whitson-2007.jpg": (325, 512, None, dt.datetime(2007, 6, 1, 12)),
+    "faces/whitson-2016.jpg": (314, 512, None, dt.datetime(2016, 10, 25, 12)),
+    "faces/whitson-2017.jpg": (321, 512, None, dt.datetime(2017, 8, 5, 12)),
+    "faces/williams-2004.jpg": (321, 512, None, dt.datetime(2004, 9, 22, 12)),
+    "faces/williams-2007.jpg": (310, 512, None, dt.datetime(2007, 3, 8, 12)),
+    "faces/williams-2012.jpg": (341, 512, None, dt.datetime(2012, 2, 22, 12)),
+    "faces/williams-2024.jpg": (332, 512, None, dt.datetime(2024, 4, 4, 12)),
+    "faces/wilmore-2009-profile.jpg": (212, 512, None, dt.datetime(2009, 9, 11, 12)),
+    "faces/wilmore-2009.jpg": (373, 512, None, dt.datetime(2009, 5, 4, 12)),
+    "faces/wilmore-2014.jpg": (252, 409, None, dt.datetime(2014, 1, 21, 12)),
+    "faces/wilmore-2024.jpg": (392, 512, None, dt.datetime(2024, 4, 4, 12, 0, 1)),
+    "faces/wilmore-williams-2024.jpg": (640, 427, None, dt.datetime(2024, 6, 13, 12)),
 }
 WITH_KEYWORDS = {"metadata/keywords.jpg", "metadata/keywords.heic", "video/keywords.mp4"}
 
