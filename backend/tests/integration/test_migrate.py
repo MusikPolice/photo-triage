@@ -13,6 +13,7 @@ import pytest
 import uvicorn
 from alembic import command
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 from sqlalchemy.engine import Engine
 
 from photo_triage.api.__main__ import main as api_main
@@ -22,6 +23,7 @@ from photo_triage.db.migrate import (
     BACKUPS_KEPT,
     SchemaAheadError,
     SchemaBehindError,
+    alembic_config,
     backups_dir,
     check_schema,
     current_revision,
@@ -135,37 +137,18 @@ def test_logs_the_backup_and_each_migration_at_info(
 
     ours = [r for r in caplog.records if r.name == "photo_triage.db.migrate"]
     assert all(r.levelno == logging.INFO for r in ours)
+    # Every migration after OLDER, oldest first, by its docstring's first line: so a
+    # new migration needs no edit here.
+    script = ScriptDirectory.from_config(alembic_config(""))
+    newer = [s for s in reversed(list(script.walk_revisions())) if int(s.revision) > int(OLDER)]
     assert [r.getMessage() for r in ours] == [
         f"Backed up the database to {backup}",
-        "Applied migration 0004: worker_controls: pause and resume, globally or per stage",
-        "Applied migration 0005: worker_heartbeat: whether the worker process is running",
-        "Applied migration 0006: jobs: index on (stage, status) for the Activity page's counts",
-        "Applied migration 0007: items: content_hash nullable until the file is hashed, "
-        "and not unique",
-        "Applied migration 0008: jobs: stage_version, output_changed_at, and an index for "
-        "reconciling stages",
-        "Applied migration 0009: tags: keywords on items, starting with those imported from "
-        "the files",
-        "Applied migration 0010: item_frames: frames sampled from each video",
-        "Applied migration 0011: items: orientation, so a turn that keeps the dimensions "
-        "still redraws thumbnails",
-        "Applied migration 0012: embeddings: each item's CLIP embedding",
-        "Applied migration 0013: jobs: actor, who queued a job by hand (null when the schedule "
-        "or pipeline did)",
-        "Applied migration 0014: items: damaged, for a photo that decodes only partly",
-        "Applied migration 0015: layout: each item's place on the map",
-        "Applied migration 0016: duplicate_groups and duplicate_members: near-identical "
-        "items, for review",
-        "Applied migration 0017: trash: where each trashed item's file was and is",
-        "Applied migration 0018: metadata_writes: the write queue and write log",
-        "Applied migration 0019: reviews, duplicate group leases, and items' reviewed markers",
-        "Applied migration 0020: quality signals per item",
-        "Applied migration 0021: quality review: leases, and undone decisions",
-        "Applied migration 0022: quality settings: weights and thresholds saved from the "
-        "Quality page",
-        "Applied migration 0023: jobs: metadata reads ahead of scans, re-prioritising the "
-        "open jobs",
+        *(f"Applied migration {s.revision}: {s.doc}" for s in newer),
         f"The database is at revision {head_revision()}",
+    ]
+    # And one written out, for the wording.
+    assert "Applied migration 0004: worker_controls: pause and resume, globally or per stage" in [
+        r.getMessage() for r in ours
     ]
 
 
