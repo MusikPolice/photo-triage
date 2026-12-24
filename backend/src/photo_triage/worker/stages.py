@@ -1,8 +1,8 @@
 """The runner for each stage the worker can run, and the item stages that reconcile
 keeps current (plan §6.11).
 
-`walk`, `scan`, `metadata_read`, `frames`, `thumbnail`, `clip`, `quality`, `layout`
-and `atlases` always run. `noop`
+`walk`, `scan`, `metadata_read`, `frames`, `thumbnail`, `clip`, `quality`, `faces`,
+`layout` and `atlases` always run. `noop`
 exists only when `WORKER_NOOP_STAGE` is on.
 
 Nothing here imports NumPy or ONNX Runtime until a job needs them, so the worker can
@@ -28,6 +28,7 @@ from photo_triage.worker.queue import JobQueue, Stage
 if TYPE_CHECKING:
     from photo_triage.ml import ClipEmbedder
     from photo_triage.ml.aesthetic import AestheticHead
+    from photo_triage.ml.faces import FaceModel
     from photo_triage.pipeline.junk import JunkDetector
 
 logger = logging.getLogger(__name__)
@@ -106,7 +107,23 @@ def item_stages(settings: Settings) -> Mapping[str, ItemStage]:
             upstream=(Stage.SCAN, Stage.METADATA_READ, Stage.FRAMES, Stage.CLIP),
             settings_fingerprint=_quality_fingerprint(settings),
         ),
+        # The photo, turned by its orientation, or a video's frames. After CLIP, as
+        # plan §6.11 orders them.
+        Stage.FACES: ItemStage(
+            code_version=1,
+            upstream=(Stage.SCAN, Stage.METADATA_READ, Stage.FRAMES, Stage.CLIP),
+            settings_fingerprint=_faces_fingerprint(settings),
+        ),
     }
+
+
+def _faces_fingerprint(settings: Settings) -> str:
+    """The face models, `FACE_MIN_SIZE` and `FACE_DETECTION_THRESHOLD`."""
+    # Here, not at the top: see the module docstring.
+    from photo_triage.ml.faces import PACK
+
+    model = "fake" if settings.worker_fake_clip else PACK
+    return f"{model}, {settings.face_min_size}px, score {settings.face_detection_threshold:g}"
 
 
 def _quality_fingerprint(settings: Settings) -> str:
@@ -144,6 +161,7 @@ def build_runners(
     *,
     clip: "ClipEmbedder | None" = None,
     aesthetic: "AestheticHead | None" = None,
+    faces: "FaceModel | None" = None,
 ) -> Mapping[str, Runner]:
     """The stages this worker runs. Jobs for any other stage stay in the queue.
     The caller owns `exiftool`, which reads and writes metadata, and closes it once
@@ -159,13 +177,19 @@ def build_runners(
     `aesthetic` rates embeddings for the `quality` stage. By default it's the LAION
     predictor from `MODELS_DIR`, or `FakeHead` under `WORKER_FAKE_CLIP`, loaded by the
     first `quality` job. Without its weights, the aesthetic scores stay null, and the
-    first job logs where the weights should be."""
+    first job logs where the weights should be.
+
+    `faces` finds and embeds faces for the `faces` stage. By default it's InsightFace
+    from `MODELS_DIR`, or `FakeFaces` under `WORKER_FAKE_CLIP`, loaded by the first
+    `faces` job. Without the weights, each `faces` job fails, saying where they
+    should be."""
     sessions = sessionmaker(engine)
     embedder = clip
     junk: JunkDetector | None = None
     junk_loaded = False
     head = aesthetic
     head_loaded = aesthetic is not None
+    face_model = faces
 
     def run_walk(job: Job) -> None:
         with sessions.begin() as session:
@@ -258,6 +282,30 @@ def build_runners(
             settings.clip_model,
         )
 
+    def run_faces(job: Job) -> bool:
+        # Here, not at the top: see the module docstring.
+        from photo_triage.ml.faces import FakeFaces, InsightFaces
+        from photo_triage.pipeline import faces
+
+        nonlocal face_model
+        if face_model is None:
+            face_model = (
+                FakeFaces()
+                if settings.worker_fake_clip
+                else InsightFaces(
+                    settings.models_dir, settings.worker_threads, settings.face_detection_threshold
+                )
+            )
+        return faces.detect(
+            sessions,
+            job,
+            face_model,
+            settings.photo_dir,
+            settings.derived_dir,
+            settings.face_min_size,
+            settings.face_detection_threshold,
+        )
+
     def run_layout(job: Job) -> None:
         # Here, not at the top: see the module docstring.
         from photo_triage.pipeline import layout
@@ -305,6 +353,7 @@ def build_runners(
         Stage.THUMBNAIL: run_thumbnail,
         Stage.CLIP: run_clip,
         Stage.QUALITY: run_quality,
+        Stage.FACES: run_faces,
         Stage.LAYOUT: run_layout,
         Stage.ATLASES: run_atlases,
         Stage.DUPLICATES: run_duplicates,

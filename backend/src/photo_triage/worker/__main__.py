@@ -54,6 +54,7 @@ from photo_triage.worker.state import observed_state
 
 if TYPE_CHECKING:
     from photo_triage.ml import ClipEmbedder
+    from photo_triage.ml.faces import FaceModel
 
 # Named, since `__name__` is "__main__" when run with `python -m`.
 logger = logging.getLogger("photo_triage.worker")
@@ -88,11 +89,12 @@ def main(
     runners: Mapping[str, Runner] | None = None,
     stages: Mapping[str, ItemStage] | None = None,
     clip: "ClipEmbedder | None" = None,
+    faces: "FaceModel | None" = None,
 ) -> int:
     """Runs the worker. For tests, `runners` replaces the stages from `build_runners`,
     and `stages` the item stages from `item_stages`. Passing `runners` alone leaves
     no item stages, so nothing is reconciled. `clip` replaces the CLIP model the
-    `clip` stage loads."""
+    `clip` stage loads, and `faces` the face models the `faces` stage loads."""
     parser = argparse.ArgumentParser(prog="python -m photo_triage.worker")
     parser.add_argument("--once", action="store_true", help="run every ready job, then exit")
     commands = parser.add_subparsers(dest="command", metavar="COMMAND")
@@ -167,7 +169,9 @@ def main(
         lock_path = settings.data_dir / LOCK_FILENAME
         try:
             with exclusive_lock(lock_path):
-                return run(settings, engine, queue, clock, runners, stages, clip, once=args.once)
+                return run(
+                    settings, engine, queue, clock, runners, stages, clip, faces, once=args.once
+                )
         except LockHeldError:
             print(
                 f"A worker is already running for {settings.data_dir} (it holds "
@@ -187,6 +191,7 @@ def run(
     runners: Mapping[str, Runner] | None,
     stages: Mapping[str, ItemStage],
     clip: "ClipEmbedder | None",
+    faces: "FaceModel | None",
     *,
     once: bool,
 ) -> int:
@@ -204,7 +209,7 @@ def run(
     exiftool = ExifTool()
     worker = Worker(
         engine,
-        build_runners(settings, engine, queue, clock, exiftool, clip=clip)
+        build_runners(settings, engine, queue, clock, exiftool, clip=clip, faces=faces)
         if runners is None
         else runners,
         queue=queue,
