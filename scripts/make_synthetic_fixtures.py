@@ -436,7 +436,10 @@ def face_sources_md() -> str:
 
 
 def text(content: str) -> Callable[[Path], None]:
-    return lambda path: path.write_text(content, encoding="utf-8")
+    def write(path: Path) -> None:
+        path.write_text(content, encoding="utf-8")
+
+    return write
 
 
 # --- The set ----------------------------------------------------------------------
