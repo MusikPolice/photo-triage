@@ -39,8 +39,13 @@ cited as "plan §6.11" or "dev-environment §7"):
 
 Labels: at least one area label, plus optionally "bug".
 
-A "draft:<file stem>" dependency names another draft filed earlier in the same
-`new` run. It's replaced with that draft's issue number as it's filed.
+A "draft:<file stem>" reference, under "Depends on" or anywhere else in the body,
+names another draft filed earlier in the same `new` run, and must point backwards:
+the dry run rejects one to a later or unknown draft. It's replaced with that
+draft's issue number as it's filed.
+
+A front-matter value may be quoted, as a title starting with a backtick must be;
+the quotes aren't part of it.
 
 The PR summary file passed to `finish` needs "## Summary" and "## Verification"
 sections. Verification says how each acceptance criterion was checked.
@@ -122,7 +127,8 @@ ATTRIBUTION = "🤖 Generated with [Claude Code](https://claude.com/claude-code)
 SPEC_REF = re.compile(r"\b(plan|dev-environment)\s+§(\d+(?:\.\d+)*)")
 CHECKBOX = re.compile(r"^\s*- \[[ xX]\] \S", re.MULTILINE)
 ISSUE_REF = re.compile(r"#(\d+)\b")
-DRAFT_REF = re.compile(r"\bdraft:([\w.-]+)")
+# A stem may have dots inside it, but not the full stop that ends a sentence.
+DRAFT_REF = re.compile(r"\bdraft:([\w-]+(?:\.[\w-]+)*)")
 # A Markdown image: ![caption](target)
 IMAGE = re.compile(r"!\[[^\]]*\]\(([^)\s]+)\)")
 
@@ -186,7 +192,7 @@ def parse_draft(text: str) -> Draft:
     for line in m.group(1).splitlines():
         key, sep, value = line.partition(":")
         if sep:
-            meta[key.strip()] = value.strip()
+            meta[key.strip()] = unquote(value.strip())
     phase = meta.get("phase", "")
     labels = [x.strip() for x in meta.get("labels", "").split(",") if x.strip()]
     return Draft(
@@ -195,6 +201,15 @@ def parse_draft(text: str) -> Draft:
         labels=labels,
         body=m.group(2).strip(),
     )
+
+
+def unquote(value: str) -> str:
+    """A front-matter value without the quotes around it: "a" or 'a' is a, and in
+    single quotes '' is one quote, as in YAML."""
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        inner = value[1:-1]
+        return inner.replace("''", "'") if value[0] == "'" else inner
+    return value
 
 
 def spec_refs(text: str) -> list[tuple[str, str]]:
@@ -252,8 +267,20 @@ def validate_draft(draft: Draft, phases: list[Phase], docs: dict[str, str]) -> l
     return errors
 
 
-def draft_dependencies(body: str) -> list[str]:
-    return DRAFT_REF.findall(sections(body).get("Depends on", ""))
+def draft_order_problems(drafts: list[tuple[str, Draft]]) -> list[tuple[str, str]]:
+    """Each draft:<stem> reference, anywhere in a draft's body, that doesn't name a
+    draft earlier in the run, as (draft, problem). It would have no issue number to
+    become when the draft is filed."""
+    problems: list[tuple[str, str]] = []
+    earlier: set[str] = set()
+    for stem, draft in drafts:
+        for ref in dict.fromkeys(DRAFT_REF.findall(draft.body)):
+            if ref not in earlier:
+                problems.append(
+                    (stem, f"names draft:{ref}, which isn't an earlier draft in this run")
+                )
+        earlier.add(stem)
+    return problems
 
 
 def resolve_drafts(body: str, filed: dict[str, int]) -> str:
@@ -663,18 +690,14 @@ def cmd_new(args: argparse.Namespace) -> None:
     docs = {name: path.read_text(encoding="utf-8") for name, path in DOCS.items()}
     drafts: list[tuple[str, Draft]] = []
     errors: list[str] = []
+    names: dict[str, str] = {}
     for name in args.drafts:
         path = Path(name)
         draft = parse_draft(path.read_text(encoding="utf-8"))
-        earlier = {stem for stem, _ in drafts}
-        problems = validate_draft(draft, phases, docs)
-        problems += [
-            f"'Depends on' names draft:{stem}, which isn't an earlier draft in this run"
-            for stem in draft_dependencies(draft.body)
-            if stem not in earlier
-        ]
-        errors += [f"{name}: {p}" for p in problems]
+        errors += [f"{name}: {p}" for p in validate_draft(draft, phases, docs)]
         drafts.append((path.stem, draft))
+        names[path.stem] = name
+    errors += [f"{names[stem]}: {p}" for stem, p in draft_order_problems(drafts)]
     if errors:
         fail("nothing filed; drafts are invalid:\n" + "\n".join(f"  - {e}" for e in errors))
 
