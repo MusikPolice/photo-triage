@@ -1,11 +1,14 @@
-# CI on every push and PR (docs/dev-environment.md §8).
-# The model tier is in models.yml. Still to come as its code lands: e2e on main/nightly.
+# CI on main (docs/dev-environment.md §8). It doesn't run on PRs: `just check`
+# runs locally before a PR merges, and `tracker.py` marks the commit with the
+# local-check status that main's branch protection requires. A failure here opens
+# a main-broken issue (main-broken.yml). The model tier is in models.yml, E2E in
+# e2e.yml.
 name: CI
 
 on:
   push:
     branches: [main]
-  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -146,11 +149,6 @@ jobs:
 
   migrations:
     runs-on: ubuntu-24.04
-    env:
-      # The CLI reads DATA_DIR through the app settings, which also require
-      # PHOTO_DIR. Relative to the checkout; neither needs to exist.
-      PHOTO_DIR: ci/photos
-      DATA_DIR: ci/data
     steps:
       - uses: actions/checkout@v7
 
@@ -168,32 +166,10 @@ jobs:
         working-directory: backend
         run: uv sync --locked --no-group export
 
-      - name: Upgrade from empty, downgrade, upgrade again
-        run: |
-          alembic() { uv run --no-sync --project backend alembic -c backend/alembic.ini "$@"; }
-          alembic upgrade head
-          alembic downgrade base
-          alembic upgrade head
-
-      - name: Models and migrations agree (alembic check)
-        run: uv run --no-sync --project backend alembic -c backend/alembic.ini check
-
-      # A migration that's on main may already have run against real databases.
-      # Changing it would leave those databases out of step with fresh ones, so
-      # a PR may add migrations but not modify, rename or delete existing ones.
-      - name: Merged migrations are unchanged
-        if: github.event_name == 'pull_request'
-        env:
-          BASE_REF: ${{ github.base_ref }}
-        run: |
-          git fetch --no-tags --depth=1 origin "$BASE_REF"
-          changed="$(git diff --name-status --diff-filter=MDR "origin/$BASE_REF" HEAD \
-            -- backend/src/photo_triage/db/migrations/versions/)"
-          if [ -n "$changed" ]; then
-            echo "::error::Migrations already on $BASE_REF were changed. Add a new migration instead:"
-            echo "$changed"
-            exit 1
-          fi
+      # Up from empty, down, up again, and alembic check. The check that no
+      # merged migration changed runs locally, off main, in `just check`.
+      - name: Migrations
+        run: scripts/check_migrations.sh
 
   docker:
     runs-on: ubuntu-24.04

@@ -1,19 +1,26 @@
 ---
 name: work-issue
-description: Implement one GitHub issue end to end on its own branch, open a PR, and merge it on green CI (or hand it to the user if it touches a sensitive path). Use when the user asks to work on the next issue, a specific issue number, or to address review feedback on an open PR.
+description: Implement one GitHub issue end to end on its own branch, open a PR, and merge it once `just check` passes (or hand it to the user if it touches a sensitive path). Use when the user asks to work on the next issue, a specific issue number, or to address review feedback on an open PR.
 ---
 
 # Work an issue
 
 One issue, one branch, one PR. `scripts/tracker.py` handles the git and GitHub
 mechanics. **Never commit to `main`**, and merge only with
-`scripts/tracker.py merge N`. It merges on green CI, unless the PR touches a
-sensitive path; those PRs go to the user (dev-environment §9).
+`scripts/tracker.py merge N`. It merges once `finish` has run `just check` on
+the PR's head, unless the PR touches a sensitive path; those PRs go to the user
+(dev-environment §8, §9).
 
 ## 1. Pick the issue
 
 Run `scripts/tracker.py status`.
 
+- If it lists a **main-broken** issue, take that first, whatever else is
+  ready: CI failed on `main`. Read the run it links (`gh run view RUN
+  --log-failed`). The issue has no milestone, so `start` refuses it: branch
+  with `git switch -c N-fix-main --no-track origin/main`, fix it, and `finish`
+  and `merge` as usual. The issue also closes itself once that workflow
+  passes on `main`.
 - If the user named an issue, use it.
 - If an issue is **In progress** and its branch exists locally, resume it.
 - Otherwise take the lowest-numbered **Ready** issue in the current phase.
@@ -40,9 +47,10 @@ Read every spec section the issue cites in full, and the safety invariants in
   something that checks it.
 - Update the docs the change affects, as `CLAUDE.md` describes under "Keeping docs
   current". A new recipe, test or switch goes in `docs/dev-reference.md`, which
-  merges on green; a changed decision goes in `docs/dev-environment.md`, which
-  the user reviews. Propose any edit to `docs/plan.md` to the user and don't make it
-  yourself.
+  merges on green. A changed decision (`docs/dev-environment.md`) or spec edit
+  (`docs/plan.md`) is the user's call: propose it, and make it only once they
+  agree. Those files aren't gated, so the PR still merges itself; say in the
+  summary what was agreed.
 - Commit in logical steps with clear messages. Run `just check` before
   finishing. `finish` runs it again and refuses to continue if it fails.
 
@@ -69,16 +77,20 @@ Write `.drafts/pr-N.md` with these sections:
 - `## Notes for review` (optional): where to look first, risky spots, and
   decisions the reviewer might question.
 
-Run `scripts/tracker.py finish .drafts/pr-N.md`. It checks the branch is
-current with `origin/main`, runs `just check`, pushes, and opens the PR. The PR
+Run `scripts/tracker.py finish .drafts/pr-N.md`. It runs `just check`,
+pushes, marks the commit `local-check`, and opens the PR. The branch needn't
+be up to date with `origin/main`. The PR
 gets the issue's acceptance criteria as a checklist for the reviewer, plus
 `Closes #N`. If the PR already exists, `finish` updates its body instead.
 
-Then watch CI with `gh pr checks --watch`. Fix any failure on the same branch and
-run `finish` again. When CI is green, run `scripts/tracker.py merge N` with
-the PR number.
+Then run `scripts/tracker.py merge N` with the PR number. CI doesn't run on
+PRs, except the model tier on PRs that touch the ML adapters; `merge` waits
+for that one. If it refuses because the PR conflicts with `main`, rebase,
+resolve, and run `finish` again.
 
-- If it merges, carry on with the next issue. Mention the merged PR in the next
+- If it merges, CI runs on `main`. Watch it in the background (`gh run list
+  --branch main`) and carry on with the next issue. If a run fails, a
+  `main-broken` issue opens: stop and fix that first. Mention the merged PR in the next
   progress update. If the PR changed a page, tell the user there's something
   to look at, with the screenshots' PR link.
 - If it refuses because of sensitive paths, it has labelled the PR

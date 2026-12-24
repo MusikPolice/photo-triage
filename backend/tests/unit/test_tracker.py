@@ -462,8 +462,6 @@ def test_feedback_without_a_pr(
 @pytest.mark.parametrize(
     "path",
     [
-        "docs/plan.md",
-        "docs/dev-environment.md",
         "CLAUDE.md",
         ".claude/settings.json",
         ".claude/skills/work-issue/SKILL.md",
@@ -483,6 +481,9 @@ def test_sensitive_paths_need_review(path: str) -> None:
     "path",
     [
         "README.md",
+        # Decisions agreed in the session; the user reads the diff after merge.
+        "docs/plan.md",
+        "docs/dev-environment.md",
         "docs/plan.md.bak",
         "docs/other.md",
         "docs/dev-reference.md",
@@ -540,6 +541,33 @@ def test_ci_reports_pending_and_failing_checks() -> None:
         "docker: cancelled",
         "ext is still pending",
     ]
+
+
+def _local_check(state: str = "SUCCESS") -> dict:
+    return {"__typename": "StatusContext", "context": tracker.LOCAL_CHECK, "state": state}
+
+
+def test_merges_once_local_check_passed() -> None:
+    assert tracker.local_check_problems([_local_check()]) == []
+
+
+def test_local_check_is_required() -> None:
+    assert tracker.local_check_problems([]) == [
+        "no local-check status on the head commit; run `finish` or `verify`"
+    ]
+    # A passing check from GitHub Actions doesn't stand in for it.
+    assert tracker.local_check_problems([_run("models")]) == [
+        "no local-check status on the head commit; run `finish` or `verify`"
+    ]
+
+
+def test_waits_for_the_other_checks_on_the_pr_too() -> None:
+    rollup = [_local_check(), _run("models", status="IN_PROGRESS", conclusion=None)]
+    assert tracker.local_check_problems(rollup) == ["models is still in_progress"]
+
+
+def test_a_failed_local_check_blocks() -> None:
+    assert tracker.local_check_problems([_local_check("FAILURE")]) == ["local-check: failure"]
 
 
 def test_prints_utf_8_on_a_cp1252_console() -> None:

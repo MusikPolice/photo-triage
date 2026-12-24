@@ -1,0 +1,51 @@
+# Opens a main-broken issue when CI, E2E or the model tier fails on main, and
+# closes it when that workflow next passes there (docs/dev-environment.md §8, §9).
+# PRs don't run CI, so a failure on main is the first sign that two PRs broke
+# each other, or that a check `just check` doesn't run (the image, the models,
+# E2E) found something. `tracker.py status` lists these issues first, and they're
+# fixed before any other work.
+name: Main broken
+
+on:
+  workflow_run:
+    workflows: [CI, E2E, Models]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  issues: write
+
+jobs:
+  report:
+    # Cancelled runs (superseded by a newer push) say nothing either way.
+    if: >-
+      github.event.workflow_run.head_branch == 'main' &&
+      contains(fromJSON('["success", "failure", "timed_out"]'), github.event.workflow_run.conclusion)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Open, update or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          WORKFLOW: ${{ github.event.workflow_run.name }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          EVENT: ${{ github.event.workflow_run.event }}
+        run: |
+          title="main is broken: $WORKFLOW"
+          number="$(gh issue list --label main-broken --state open --json number,title \
+            | jq -r --arg t "$title" '.[] | select(.title == $t) | .number' | head -n 1)"
+          if [ "$CONCLUSION" = success ]; then
+            if [ -n "$number" ]; then
+              gh issue close "$number" --comment "$WORKFLOW passed on main at $SHA: $RUN_URL"
+            fi
+          elif [ -n "$number" ]; then
+            gh issue comment "$number" --body "Still failing ($EVENT) at $SHA: $RUN_URL"
+          else
+            gh label create main-broken --color e99695 \
+              --description "CI failed on main; fix it before anything else" 2>/dev/null || true
+            gh issue create --title "$title" --label main-broken --body "$(printf '%s\n' \
+              "$WORKFLOW $CONCLUSION on main ($EVENT) at $SHA." "" "$RUN_URL" "" \
+              "Fix this before any other work (dev-environment §9). This issue closes when $WORKFLOW next passes on main.")"
+          fi

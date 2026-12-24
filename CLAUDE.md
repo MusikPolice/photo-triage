@@ -23,12 +23,16 @@ rather than calling `gh` by hand, so issues, branches and PRs stay consistent.
   are agreed.
 - To work an issue, use the `work-issue` skill: `start N`, build, then
   `finish` opens the PR.
-- **Never commit to `main`. Merge only with `scripts/tracker.py merge N`.** It
-  squash-merges once CI is green, unless the PR touches a sensitive path (the
-  spec, dev-environment, this file, `.claude/`, `.github/`, the tracker, the
-  file-mutation guard, `photo_triage/files` or the safety tests). Those PRs
+- **Never commit to `main`. Merge only with `scripts/tracker.py merge N`.** CI
+  doesn't run on PRs: `finish` runs `just check` and marks the commit
+  `local-check`, and `merge` squash-merges once it has that, unless the PR
+  touches a sensitive path (this file, `.claude/`, `.github/`, the tracker,
+  the file-mutation guard, `photo_triage/files` or the safety tests). Those PRs
   get the `needs-human-review` label, and the user reviews and merges them. A
-  hook blocks every other way of merging. See dev-environment §9.
+  hook blocks every other way of merging. See dev-environment §8 and §9.
+- **A red `main` comes first.** CI runs on `main` after each merge, and a
+  failure opens a `main-broken` issue, which `status` lists at the top. Fix it
+  before anything else. After each merge, watch main's runs.
 - Decisions mid-issue still go to the user, and so does anything to look at in
   the browser. Point them at the screenshots on UI PRs.
 - Work that's outside the current issue goes in the PR's "Follow-ups" section,
@@ -104,8 +108,9 @@ before opening its PR.
 
 ## Checks
 
-`just check` runs everything CI runs on a PR: pre-commit, lint, the
-file-mutation guard, import contracts, pyright, tests, the frontend checks and
-the API types contract. Run `just` to list all recipes. After changing an API
+`just check` is the gate before a merge: pre-commit, lint, the file-mutation
+guard, import contracts, pyright, tests, the frontend checks, the API types
+contract, the migrations check and the audit. It's everything CI runs on
+`main` except the image build. Run `just` to list all recipes. After changing an API
 model or route, run `just api-types` and commit the regenerated types. Only `photo_triage.files` may move, delete or rewrite files
 (dev-environment §7). The checks enforce this, so don't route around them.
