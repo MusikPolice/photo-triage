@@ -256,7 +256,7 @@ Work toward the spec is tracked on GitHub:
 | `new DRAFT...` | Validates issue drafts: required sections, spec citations that match a heading, checklist criteria, labels and phase. Then files them in order. If any draft is invalid, it files nothing. Use `--dry-run` to validate without filing. |
 | `start N` | Creates branch `N-slug` from `origin/main`, assigns the issue and labels it `in-progress`. |
 | `finish SUMMARY` | Requires a clean tree with commits beyond `origin/main` (it needn't be up to date with it). Runs `just check`, pushes, sets the `local-check` status on the pushed commit, publishes any screenshots in the summary's `Screenshots` section (below), and opens or updates the PR, adding the issue's acceptance criteria and `Closes #N` to the body. |
-| `verify N` | For a PR `finish` didn't open (Dependabot's, or one with no issue): checks out its head, installs its locked dependencies (`just sync`, `just web-sync`), runs `just check`, sets `local-check` on that commit and switches back. The environment keeps the PR's dependencies. |
+| `verify N` | For a PR `finish` didn't open (Dependabot's, or one with no issue): checks out its head, installs its locked dependencies (`just sync`, `just web-sync`), runs `just check`, sets `local-check` on that commit, marks a draft PR ready for review, and switches back. The environment keeps the PR's dependencies. |
 | `feedback [N]` | Prints everything reviewers have said on PR N, or on the current branch's PR: its state and review decision, each review, the conversation, and each inline thread with its file, line and whether it's resolved or outdated. |
 | `merge N` | Refuses unless PR N is open, not a draft and targets `main`. Lists every path the PR touches (both sides of a rename) from GitHub. If any is sensitive, it labels the PR `needs-human-review`, prints those paths and stops. It refuses a PR that conflicts with `main`. Otherwise it requires a `local-check` status on the head, and every other check on the PR (the model tier, on PRs that touch it) to have passed or been skipped, then squash-merges with `--match-head-commit`, so a push after the check makes GitHub refuse the merge. |
 
@@ -270,7 +270,7 @@ The Claude Code skills in `.claude/skills/` hold the decisions the script can't 
 
 `CLAUDE.md` points every session at `tracker.py status`. Issues filed on the web use the same sections, through the issue form in `.github/ISSUE_TEMPLATE/`.
 
-Changes that aren't part of a phase, such as docs or tooling, still go through a branch and a PR. They don't need an issue, so the PR is opened with `gh pr create` rather than `finish`.
+Changes that aren't part of a phase, such as docs or tooling, still go through a branch and a PR. They don't need an issue, so the PR is opened with `gh pr create --draft` rather than `finish`, and `verify N` runs `just check` and marks it ready. Nothing is put up for review before it has passed.
 
 ### Repository settings
 

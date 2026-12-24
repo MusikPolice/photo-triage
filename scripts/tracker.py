@@ -12,8 +12,9 @@ mechanical steps so they happen the same way every time:
   start N               branch N-slug off origin/main, assign the issue, label it in-progress
   finish SUMMARY        run `just check`, push, mark the commit local-check, and open or
                         update the PR closing the issue
-  verify N              run `just check` on PR N's head and mark it local-check (for PRs
-                        that `finish` didn't open: Dependabot's, or ones without an issue)
+  verify N              run `just check` on PR N's head, mark it local-check, and take it
+                        out of draft (for PRs `finish` didn't open: Dependabot's, or ones
+                        without an issue, which are opened as drafts)
   feedback [N]          print the reviews and comments on PR N (default: this branch's PR)
   merge N               squash-merge PR N once its head passed local-check, unless it touches
                         a sensitive path
@@ -895,7 +896,7 @@ def cmd_feedback(args: argparse.Namespace) -> None:
 
 def cmd_verify(args: argparse.Namespace) -> None:
     number = args.number
-    pr = gh_json("pr", "view", str(number), "--json", "state,headRefOid,url")
+    pr = gh_json("pr", "view", str(number), "--json", "state,isDraft,headRefOid,url")
     if pr["state"] != "OPEN":
         fail(f"PR #{number} is {pr['state'].lower()}")
     require_clean_tree()
@@ -910,6 +911,11 @@ def cmd_verify(args: argparse.Namespace) -> None:
             subprocess.run([*just, recipe], cwd=REPO_ROOT, check=True)
         run_just_check()
         mark_local_check(pr["headRefOid"])
+        # A PR without an issue is opened as a draft, and is ready for review
+        # only once it has passed.
+        if pr["isDraft"]:
+            gh("pr", "ready", str(number))
+            print(f"Marked PR #{number} ready for review")
     finally:
         if back:
             git("switch", back)
