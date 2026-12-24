@@ -162,6 +162,7 @@ async function shoot(browser: Browser, url: string, outDir: string, options: Sho
         await page.locator(selector).first().click();
         await page.waitForTimeout(SETTLE_MS);
       }
+      if (options.waitAfter !== null) await page.locator(options.waitAfter).first().waitFor();
       await page.waitForTimeout(SETTLE_MS);
       const file = join(outDir, fileName(options.name, viewport));
       await page.screenshot({ path: file, fullPage: true });

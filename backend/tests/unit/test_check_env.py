@@ -18,6 +18,7 @@ _spec.loader.exec_module(check_env)
 def env_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     path = tmp_path / ".env"
     monkeypatch.setenv("ENV_FILE", str(path))
+    monkeypatch.delenv("TZ", raising=False)  # as the .env says
     return path
 
 
@@ -39,12 +40,30 @@ def test_passes_with_a_valid_env_and_warns_about_an_unmigrated_database(
     env_file: Path, tmp_path: Path
 ) -> None:
     (tmp_path / "photos").mkdir()
-    env_file.write_text(f"PHOTO_DIR={tmp_path / 'photos'}\nDATA_DIR={tmp_path / 'data'}\n")
+    env_file.write_text(
+        f"PHOTO_DIR={tmp_path / 'photos'}\nDATA_DIR={tmp_path / 'data'}\nTZ=America/Toronto\n"
+    )
 
     results = check_env.run_checks(real_library=tmp_path / "pictures")
 
-    assert [r.level for r in results] == ["ok", "ok", "warn"]
-    assert "just db-migrate" in results[2].message
+    assert [r.level for r in results] == ["ok", "ok", "ok", "warn"]
+    assert results[2].message == "TZ is America/Toronto"
+    assert "just db-migrate" in results[3].message
+
+
+@pytest.mark.parametrize("tz", [None, "UTC", "Etc/UTC"])
+def test_warns_when_tz_is_unset_or_utc(env_file: Path, tmp_path: Path, tz: str | None) -> None:
+    (tmp_path / "photos").mkdir()
+    lines = [f"PHOTO_DIR={tmp_path / 'photos'}", f"DATA_DIR={tmp_path / 'data'}"]
+    if tz is not None:
+        lines.append(f"TZ={tz}")
+    env_file.write_text("\n".join(lines) + "\n")
+
+    results = check_env.run_checks(real_library=tmp_path / "pictures")
+
+    warning = next(r for r in results if r.message.startswith("TZ is"))
+    assert warning.level == "warn"
+    assert "household's timezone" in warning.message
 
 
 def test_fails_when_photo_dir_is_in_the_real_library_and_writable(
