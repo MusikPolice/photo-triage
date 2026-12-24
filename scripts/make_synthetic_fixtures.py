@@ -6,7 +6,9 @@
 Writes about 30 small photos and videos, drawn from fixed seeds, into DIR
 (default backend/tests/fixtures/synthetic/), where they're committed. Pillow and
 pillow-heif draw and encode the images, ffmpeg the videos, and exiftool adds the
-metadata. The output is byte-identical from run to run, as long as the tools are
+metadata. The `faces/` set is cropped from public-domain NASA photos instead
+(faces/SOURCES.md), downloaded once into FACE_SOURCES_DIR and checked against
+their SHA-256. The output is byte-identical from run to run, as long as the tools are
 the versions pinned in versions.env and backend/uv.lock, so the script refuses to
 run with any other exiftool or ffmpeg.
 
@@ -21,10 +23,13 @@ Pillow and pillow-heif.
 from __future__ import annotations
 
 import argparse
+import hashlib
+import os
 import random
 import subprocess
 import sys
 import tempfile
+import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -42,6 +47,12 @@ VIDEO_SIZE = (320, 240)
 JPEG_QUALITY = 80
 HEIC_QUALITY = 50
 CAMERA = ["-Make=Synthetic", "-Model=Fixture Cam 1"]
+FACE_SOURCES_DIR = Path(
+    os.environ.get("FACE_SOURCES_DIR", Path.home() / ".cache" / "photo-triage" / "fixture-sources")
+)
+# The face photos' long edge: large enough that every face to be kept is well over
+# FACE_MIN_SIZE (40 px), small enough to keep the set under a megabyte.
+FACE_PHOTO_EDGE = 512
 
 
 # --- Tools ------------------------------------------------------------------------
@@ -252,6 +263,185 @@ def video(seconds: int, pattern: str, tone_hz: int) -> Callable[[Path], None]:
     )  # fmt: skip
 
 
+# --- Face photos ----------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class FaceSource:
+    """A public-domain NASA photo, from images.nasa.gov, at its `~large` size."""
+
+    nasa_id: str
+    sha256: str
+
+    @property
+    def url(self) -> str:
+        return f"https://images-assets.nasa.gov/image/{self.nasa_id}/{self.nasa_id}~large.jpg"
+
+    def path(self) -> Path:
+        """The downloaded photo, fetched once and checked against its checksum."""
+        path = FACE_SOURCES_DIR / f"{self.nasa_id}.jpg"
+        if not path.exists():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            request = urllib.request.Request(self.url, headers={"User-Agent": "photo-triage"})
+            with urllib.request.urlopen(request, timeout=60) as response:
+                data = response.read()
+            if hashlib.sha256(data).hexdigest() != self.sha256:
+                raise SystemExit(f"{self.url} doesn't match its pinned checksum")
+            path.write_bytes(data)
+        elif hashlib.sha256(path.read_bytes()).hexdigest() != self.sha256:
+            raise SystemExit(f"{path} doesn't match its pinned checksum; delete it")
+        return path
+
+
+FACE_SOURCES = {
+    s.nasa_id: s
+    for s in [
+        FaceSource(
+            "jsc2005e02663", "44118c2eb9e4a46edbb424a3bd33c5f377cb7b378b9b12c59a974ceb3fdbce93"
+        ),
+        FaceSource(
+            "iss014e16250", "1df5cf225711b94cb0b972db1f3044903179f1b2d7ae1f5f81df625535e59a90"
+        ),
+        FaceSource(
+            "jsc2012e096604", "a6f51bae47e346c99e6f4170dd7fe30e6d4c7bfd9a11e359510ea75adb09144b"
+        ),
+        FaceSource(
+            "KSC-20240404-PH-NAS01_0001",
+            "7fca09bbb14eae39dd1a0094964a57855c4a13648cb6d9e34f9ea37552783b76",
+        ),
+        FaceSource(
+            "JSC2001-03044", "bfa54a65fab60f098e513096fdb491b0ea570cf19597a10bb477d055853adb97"
+        ),
+        FaceSource(
+            "iss016-s-002a", "0b9bf2ee94700b165d1d8c181ab6b4bfcbafd19b84527ee2280914bd4215170c"
+        ),
+        FaceSource(
+            "nhq201610250015", "94e9dbd566ed1d03043dcc10b35f199dd546d67f5eadda5c4bf05e9ba1edc9bc"
+        ),
+        FaceSource(
+            "iss052e031832", "ea44d16b6a9338afd5299916f8f5c07b249352954f67b08739e07ca917eac25e"
+        ),
+        FaceSource(
+            "jsc2009e107049", "40f8be887dc2259352a1a56a532da9896b09fdbf32d086675655f2aa41bf4ed0"
+        ),
+        FaceSource(
+            "iss041-s-002", "ad3e9475b3e26e3caefb12b81f8b039c2b380b6afe3fc9b0d956a00addbd6a09"
+        ),
+        FaceSource(
+            "KSC-2009-5110", "a96a2118adb54f1d2145635ed794811ceea2759215ec9ce3a0f13e3df1c64f74"
+        ),
+        FaceSource(
+            "iss071e183650", "59d34125e7c461d9f545e07f4cca1a61e81bb98e7165471e7a99e2bd7b8b839c"
+        ),
+    ]
+}
+
+
+def face_photo(
+    nasa_id: str, crop: tuple[int, int, int, int] | None, edge: int = FACE_PHOTO_EDGE
+) -> Callable[[Path], None]:
+    """A JPEG cut from a NASA photo (left, top, right, bottom, in its pixels) and
+    shrunk so its long edge is at most `edge`."""
+
+    def write(path: Path) -> None:
+        with Image.open(FACE_SOURCES[nasa_id].path()) as source:
+            image = source.convert("RGB")
+        if crop:
+            image = image.crop(crop)
+        scale = min(1.0, edge / max(image.size))
+        if scale < 1:
+            size = (round(image.width * scale), round(image.height * scale))
+            image = image.resize(size, Image.Resampling.LANCZOS)
+        image.save(path, "JPEG", quality=JPEG_QUALITY, optimize=True)
+
+    return write
+
+
+# Who each face photo shows, and when (from NASA's captions).
+FACES = [
+    # (path, NASA id, crop, taken); the person is the file name's first word
+    ("faces/williams-2004.jpg", "jsc2005e02663", (145, 0, 1283, 1813), "2004:09:22 12:00:00"),
+    ("faces/williams-2007.jpg", "iss014e16250", (233, 6, 903, 1111), "2007:03:08 12:00:00"),
+    ("faces/williams-2012.jpg", "jsc2012e096604", None, "2012:02:22 12:00:00"),
+    (
+        "faces/williams-2024.jpg",
+        "KSC-20240404-PH-NAS01_0001",
+        (433, 0, 919, 750),
+        "2024:04:04 12:00:00",
+    ),
+    ("faces/whitson-2001.jpg", "JSC2001-03044", None, "2001:11:28 12:00:00"),
+    ("faces/whitson-2007.jpg", "iss016-s-002a", (164, 0, 1034, 1369), "2007:06:01 12:00:00"),
+    ("faces/whitson-2016.jpg", "nhq201610250015", (221, 214, 701, 997), "2016:10:25 12:00:00"),
+    ("faces/whitson-2017.jpg", "iss052e031832", (561, 6, 942, 614), "2017:08:05 12:00:00"),
+    ("faces/wilmore-2009.jpg", "jsc2009e107049", (0, 0, 930, 1277), "2009:05:04 12:00:00"),
+    ("faces/wilmore-2014.jpg", "iss041-s-002", (1083, 379, 1335, 788), "2014:01:21 12:00:00"),
+    (
+        "faces/wilmore-2024.jpg",
+        "KSC-20240404-PH-NAS01_0001",
+        (970, 0, 1588, 807),
+        "2024:04:04 12:00:01",
+    ),
+    # Wilmore in profile.
+    (
+        "faces/wilmore-2009-profile.jpg",
+        "KSC-2009-5110",
+        (1250, 0, 1648, 962),
+        "2009:09:11 12:00:00",
+    ),
+]
+
+
+# The other face photos: who is in them, left to right, and the faces a detector
+# should keep.
+FACE_GROUPS = {
+    "faces/wilmore-williams-2024.jpg": (
+        "iss071e183650",
+        "Butch Wilmore (top) and Suni Williams",
+        "2024-06-13",
+    ),
+    "faces/background-face.jpg": (
+        "KSC-2009-5110",
+        "A man in front, and one behind him about 31 px tall: under FACE_MIN_SIZE (40)",
+        "2009-09-11",
+    ),
+}
+PEOPLE = {"williams": "Suni Williams", "whitson": "Peggy Whitson", "wilmore": "Butch Wilmore"}
+
+
+def face_sources_md() -> str:
+    lines = [
+        "# Face fixtures",
+        "",
+        "Generated by `scripts/make_synthetic_fixtures.py` (`just fixtures`), which",
+        "downloads each NASA photo below, checks its SHA-256, crops and shrinks it.",
+        "",
+        "Every source is a NASA photo from https://images.nasa.gov, taken by NASA",
+        "employees as part of their duties: a work of the US federal government, so",
+        "in the public domain (17 U.S.C. § 105). NASA's media guidelines ask that it",
+        'be credited ("NASA") and not used to imply endorsement; they\'re used here',
+        "only as test fixtures. Credit: NASA.",
+        "",
+        "| File | Shows | NASA ID | Taken |",
+        "|---|---|---|---|",
+    ]
+    for path, nasa_id, _, when in FACES:
+        who = PEOPLE[Path(path).stem.split("-")[0]]
+        if path.endswith("-profile.jpg"):
+            who += ", in profile"
+        lines.append(f"| `{Path(path).name}` | {who} | {nasa_id} | {when[:10].replace(':', '-')} |")
+    for path, (nasa_id, who, day) in FACE_GROUPS.items():
+        lines.append(f"| `{Path(path).name}` | {who} | {nasa_id} | {day} |")
+    lines += ["", "Source URLs are `https://images-assets.nasa.gov/image/ID/ID~large.jpg`.", ""]
+    return "\n".join(lines)
+
+
+def text(content: str) -> Callable[[Path], None]:
+    def write(path: Path) -> None:
+        path.write_text(content, encoding="utf-8")
+
+    return write
+
+
 # --- The set ----------------------------------------------------------------------
 
 
@@ -401,6 +591,24 @@ def fixtures() -> list[Fixture]:
         Fixture("broken/damaged.jpg", damaged_jpeg(scene(43), "2012:07:27 02:24:36")),
         Fixture("broken/truncated.jpg", truncated_jpeg(scene(41))),
         Fixture("broken/unsupported.png", png(scene(42))),
+        # Real faces (faces/SOURCES.md): three people across the years, two of them
+        # together, and a face too small to keep (under FACE_MIN_SIZE) behind a
+        # larger one.
+        *(
+            Fixture(path, face_photo(nasa_id, crop), taken(when))
+            for path, nasa_id, crop, when in FACES
+        ),
+        Fixture("faces/SOURCES.md", text(face_sources_md())),
+        Fixture(
+            "faces/wilmore-williams-2024.jpg",
+            face_photo("iss071e183650", None, edge=640),
+            taken("2024:06:13 12:00:00"),
+        ),
+        Fixture(
+            "faces/background-face.jpg",
+            face_photo("KSC-2009-5110", (0, 150, 500, 1000), edge=638),
+            taken("2009:09:11 12:00:01"),
+        ),
     ]
 
 
@@ -431,9 +639,18 @@ def generate(out: Path, items: list[Fixture]) -> list[str]:
     )
 
 
+def face_sources_cached() -> bool:
+    return all((FACE_SOURCES_DIR / f"{s}.jpg").exists() for s in FACE_SOURCES)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Generate the tier-1 synthetic fixtures.")
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT, help="default: %(default)s")
+    parser.add_argument(
+        "--skip-faces",
+        action="store_true",
+        help="leave out faces/, whose sources are downloaded (for a check without the network)",
+    )
     args = parser.parse_args(argv)
 
     problems = version_problems()
@@ -442,6 +659,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     pillow_heif.register_heif_opener()
     items = fixtures()
+    if args.skip_faces:
+        items = [item for item in items if not item.path.startswith("faces/")]
     strays = generate(args.out, items)
     print(f"Wrote {len(items)} fixtures to {args.out}")
     if strays:

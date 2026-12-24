@@ -10,6 +10,7 @@ import importlib.util
 import json
 import subprocess
 import sys
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -70,9 +71,18 @@ def test_the_tools_are_the_pinned_versions() -> None:
 
 
 def test_regenerating_the_set_gives_byte_identical_files(tmp_path: Path) -> None:
-    assert make_fixtures.main(["--out", str(tmp_path)]) == 0
+    # The face photos are cut from downloads (faces/SOURCES.md). Without them in the
+    # cache, as on CI, the rest of the set is still checked. `just fixtures` fetches
+    # them on the dev machine, where `just check` runs before a merge.
+    cached = make_fixtures.face_sources_cached()
+    if not cached:
+        warnings.warn("face sources aren't cached; faces/ isn't checked", stacklevel=1)
+    assert make_fixtures.main(["--out", str(tmp_path), *([] if cached else ["--skip-faces"])]) == 0
 
-    assert _hashes(tmp_path) == _hashes(SYNTHETIC), (
+    expected = _hashes(SYNTHETIC)
+    if not cached:
+        expected = {p: h for p, h in expected.items() if not p.startswith("faces/")}
+    assert _hashes(tmp_path) == expected, (
         "The committed fixtures differ from what `just fixtures` makes: run it and commit"
     )
 
@@ -112,11 +122,22 @@ def test_refuses_to_run_with_other_tool_versions(
 # --- The set -------------------------------------------------------------------------
 
 
-def test_the_set_is_about_30_files_under_5_mb() -> None:
+def test_the_set_is_about_45_files_under_3_mb() -> None:
     files = [p for p in SYNTHETIC.rglob("*") if p.is_file()]
 
-    assert 25 <= len(files) <= 35
-    assert sum(p.stat().st_size for p in files) < 5 * 1024 * 1024
+    assert 40 <= len(files) <= 50
+    assert sum(p.stat().st_size for p in files) < 3 * 1024 * 1024
+
+
+def test_every_face_photo_is_credited_in_sources() -> None:
+    faces = SYNTHETIC / "faces"
+    sources = (faces / "SOURCES.md").read_text(encoding="utf-8")
+
+    photos = sorted(p.name for p in faces.glob("*.jpg"))
+    assert len(photos) == 14
+    for name in photos:
+        assert f"| `{name}` |" in sources
+    assert "public domain" in sources
 
 
 def test_covers_every_container_and_an_unsupported_type(tags: dict[str, dict[str, Any]]) -> None:

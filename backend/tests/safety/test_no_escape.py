@@ -144,7 +144,7 @@ def test_a_full_worker_run_leaves_every_library_file_as_it_was(
 
     photos = _relative(run, run.settings.photo_dir)
     library = {p: e for p, e in run.before.items() if Path(p).is_relative_to(photos)}
-    assert sum(e.kind == "file" for e in library.values()) == 31  # every tier-1 file
+    assert sum(e.kind == "file" for e in library.values()) == 46  # every tier-1 file
     after = {p: e for p, e in run.after.items() if Path(p).is_relative_to(photos)}
     # Bytes, size and mtime of each file, and each folder's mtime, so a file added and
     # removed again shows too.
@@ -232,7 +232,7 @@ def test_showing_every_item_in_the_lightbox_reads_only(
     after = snapshot(run.root)
     # Every supported file, the new video among them (the PNG isn't one). The
     # truncated JPEG's scan fails, but it's still an item, and served as it is.
-    assert len(item_ids) == 31
+    assert len(item_ids) == 45
     assert types.count("video/mp4") == 4
     assert outside(differences(before, after), _relative(run, settings.data_dir)) == set()
     photos = _relative(run, settings.photo_dir)

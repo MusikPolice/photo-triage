@@ -51,7 +51,7 @@ def test_every_fixture_trashed_and_restored_is_as_it_was(
 ) -> None:
     with Session(migrated) as session:
         ids = session.scalars(sa.select(Item.id).where(Item.status == ItemStatus.ACTIVE)).all()
-    assert len(ids) == 30  # every tier-1 file but the PNG, which isn't a supported type
+    assert len(ids) == 44  # every tier-1 file but the PNG and faces/SOURCES.md, not supported types
     root = tmp_path
     photos = processed.photo_dir.relative_to(root)
     trash = processed.trash_dir.relative_to(root)
@@ -69,12 +69,12 @@ def test_every_fixture_trashed_and_restored_is_as_it_was(
     # In the trash, every item's file is there, as it was, at the same relative path.
     library = files_under(before, photos)
     in_trash = files_under(middle, trash)
-    assert len(library) == 31
-    assert len(in_trash) == 30
+    assert len(library) == 46
+    assert len(in_trash) == 44
     for path, entry in in_trash.items():
         assert library[str(photos / Path(path).relative_to(trash))] == entry
     left = {p for p in files_under(middle, photos) if p not in in_trash}
-    assert [Path(p).suffix for p in left] == [".png"]
+    assert sorted(Path(p).suffix for p in left) == [".md", ".png"]  # not items
 
     # Restored: byte-identical with the same mtime, at the original paths, and the
     # trash is empty again.
@@ -103,5 +103,5 @@ def test_the_library_s_folders_stay_when_emptied(processed: Settings, migrated: 
         for f in processed.photo_dir.rglob("*")
         if f.is_file() and not f.is_relative_to(processed.trash_dir)
     ]
-    assert [f.suffix for f in left] == [".png"]
+    assert sorted(f.suffix for f in left) == [".md", ".png"]  # not items
     assert os.listdir(processed.trash_dir)
