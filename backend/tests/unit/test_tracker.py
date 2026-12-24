@@ -2,6 +2,7 @@
 
 import argparse
 import importlib.util
+import io
 import sys
 from pathlib import Path
 from typing import Any
@@ -539,3 +540,18 @@ def test_ci_reports_pending_and_failing_checks() -> None:
         "docker: cancelled",
         "ext is still pending",
     ]
+
+
+def test_prints_utf_8_on_a_cp1252_console() -> None:
+    # As Windows Python's console: "→" isn't in cp1252, so printing it raised
+    # UnicodeEncodeError before.
+    raw = io.BytesIO()
+    out = io.TextIOWrapper(raw, encoding="cp1252")
+    with pytest.raises(UnicodeEncodeError):
+        out.write("→")
+
+    tracker.use_utf8(out)
+    out.write("Phase 5 — Quality Review → done\n")
+    out.flush()
+
+    assert raw.getvalue().decode("utf-8") == "Phase 5 — Quality Review → done\n"

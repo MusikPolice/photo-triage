@@ -24,8 +24,11 @@ Screenshots of PATH (e.g. /activity) at desktop and phone widths, saved to
 scratch stack for this shot alone and stops it afterwards.
 
   --noop N             queue N noop jobs first (scratch stack only)
-  --wait SELECTOR      wait for an element before shooting
+  --wait SELECTOR      wait for an element before clicking and shooting
   --click SELECTOR     click an element first; repeat to click several, in order
+  --wait-after SELECTOR
+                       wait for an element after the clicks, for a state a
+                       click brings about (e.g. "Scan now", then done)
   --viewport desktop|phone
                        just one of the two
   --scheme light|dark  the colour scheme the page sees (default: light)
@@ -41,6 +44,8 @@ export interface ShotOptions {
   clicks: string[];
   wait: string | null;
   scheme: "light" | "dark";
+  /** Waited for after the clicks. */
+  waitAfter: string | null;
   noop: number;
   base: string | null;
 }
@@ -71,6 +76,7 @@ export function parseShotArgs(argv: string[]): ShotOptions {
       options: {
         noop: { type: "string" },
         wait: { type: "string" },
+        "wait-after": { type: "string" },
         click: { type: "string", multiple: true },
         viewport: { type: "string" },
         scheme: { type: "string" },
@@ -129,6 +135,7 @@ export function parseShotArgs(argv: string[]): ShotOptions {
     clicks: values.click ?? [],
     wait: values.wait ?? null,
     scheme,
+    waitAfter: values["wait-after"] ?? null,
     noop,
     base: base?.replace(/\/+$/, "") ?? null,
   };
