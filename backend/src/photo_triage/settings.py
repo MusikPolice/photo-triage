@@ -188,11 +188,15 @@ class Settings(BaseSettings):
     )
     """Each signal's weight in the composite quality score (plan §6.8)."""
 
-    quality_threshold: Annotated[float, Field(ge=0, le=1)] = 0.35
-    """Composite quality score below which an item is flagged (plan §6.8)."""
+    quality_threshold: Annotated[float, Field(ge=0, le=1)] = 0.5
+    """Composite quality score below which an item is flagged (plan §6.8). Calibrated
+    on the real library (#179): in a review of its thumbnails, 91% of composites from
+    0.35 to 0.5 were poor photos, and 10% of those from 0.5 to 0.65."""
 
-    junk_threshold: Annotated[float, Field(ge=0, le=1)] = 0.7
-    """Junk probability above which an item is flagged (plan §6.8)."""
+    junk_threshold: Annotated[float, Field(ge=0, le=1)] = 0.6
+    """Junk probability above which an item is flagged (plan §6.8). Calibrated on the
+    real library (#179): in a review of its thumbnails, 0.6 flagged about 630 items,
+    83% of them junk, and found 85% of the junk the review saw."""
 
     duplicate_similarity_threshold: Annotated[float, Field(gt=0, le=1)] = 0.98
     """CLIP cosine similarity at or above which two items are duplicates (plan §6.7).

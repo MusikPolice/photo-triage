@@ -144,7 +144,7 @@ async def test_the_worst_flagged_item_comes_first_with_its_reasons(
     client: AsyncClient, lib: Library, clock: Clock
 ) -> None:
     lib.add()  # fine
-    lib.add(blur=0.05, aesthetic=0.2)  # low signals, but a composite of 0.42: not flagged
+    lib.add(blur=0.3, aesthetic=0.3)  # low signals, but a composite of 0.54: not flagged
     junk = lib.add(junk_score=0.99, junk_label="receipt")
     lib.add(blur=0.1, exposure=0.2, mean_brightness=0.9, resolution=0.2, aesthetic=0.3)
 
@@ -397,8 +397,8 @@ def test_the_queue_s_queries_use_indexes(migrated: Engine) -> None:
 
 DEFAULTS = {
     "weights": {"blur": 0.35, "exposure": 0.2, "resolution": 0.15, "aesthetic": 0.3},
-    "quality_threshold": 0.35,
-    "junk_threshold": 0.7,
+    "quality_threshold": 0.5,
+    "junk_threshold": 0.6,
 }
 STRICT = {**DEFAULTS, "quality_threshold": 0.9}
 

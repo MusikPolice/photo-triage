@@ -53,6 +53,7 @@ from photo_triage.flagging import (
     QualityRules,
     count_reasons,
     judge_columns,
+    junk_scores,
     quality_rules,
 )
 from photo_triage.pipeline import writeback
@@ -181,7 +182,7 @@ def queue(session: Session, rules: QualityRules) -> list[int]:
     ids, columns = found
     judged = judge_columns(columns, rules)
     # A damaged photo not scored yet has no composite: it's flagged, and first.
-    badness = np.fmin(judged.composite, 1.0 - np.nan_to_num(columns.junk_score, nan=0.0))
+    badness = np.fmin(judged.composite, 1.0 - junk_scores(columns))
     badness = np.where(columns.damaged, -1.0, badness)
     flagged = np.flatnonzero(judged.flagged)
     order = flagged[np.lexsort((ids[flagged], badness[flagged]))]

@@ -9,6 +9,12 @@ threshold needs no run over the library.
   `photo_triage.tuning`). An item with no aesthetic score is scored on the others.
 - **Flagged:** the composite is below `QUALITY_THRESHOLD`, or the junk score is
   above `JUNK_THRESHOLD`, or the photo is damaged (plan §6.1), whatever its scores.
+- **A blank frame has no edges.** CLIP calls a washed-out sky or a greyscale photo
+  a "blank frame" too, but those are sharp. So a junk score whose likeliest kind
+  is a blank frame counts only when the blur score is below `BLANK_FRAME_BLUR_BELOW`
+  (`junk_scores`); otherwise the item is judged as if it had no junk score. On the
+  real library, 913 of the 920 items CLIP called blank frames at 0.6 or more
+  measured sharp (#179).
 - **The reasons** a flagged item shows, in this order:
   - "damaged";
   - "likely <junk kind>", when the junk score is above `JUNK_THRESHOLD`;
@@ -32,6 +38,11 @@ from photo_triage.settings import QUALITY_SIGNALS, Settings
 
 REASON_BELOW = 0.5
 """A signal below this gives its reason."""
+
+BLANK_FRAME = "blank frame"
+"""The junk kind that must also have no edges (`junk_scores`)."""
+BLANK_FRAME_BLUR_BELOW = 0.2
+"""A blank frame's blur score is below this: almost no edges."""
 
 SIGNAL_REASONS = {
     "blur": "blurry",
@@ -116,6 +127,17 @@ class _Masks:
     """By signal: below `REASON_BELOW`."""
 
 
+def junk_scores(columns: Columns) -> NDArray[np.float64]:
+    """Each item's junk score as it counts: 0 with none, and 0 for a "blank frame"
+    that has edges (its blur score at or above `BLANK_FRAME_BLUR_BELOW`)."""
+    scores = np.nan_to_num(columns.junk_score, nan=0.0)
+    blank = np.fromiter(
+        (label == BLANK_FRAME for label in columns.junk_label), dtype=np.bool_, count=len(scores)
+    )
+    sharp = np.nan_to_num(columns.blur, nan=1.0) >= BLANK_FRAME_BLUR_BELOW
+    return np.where(blank & sharp, 0.0, scores)
+
+
 def weighted_composite(
     signals: Mapping[str, NDArray[np.float64]], weights: Mapping[str, float]
 ) -> NDArray[np.float64]:
@@ -140,7 +162,7 @@ def _masks(columns: Columns, rules: QualityRules) -> _Masks:
     signals = {name: getattr(columns, name) for name in QUALITY_SIGNALS}
     composite = weighted_composite(signals, rules.weights)
 
-    junk = np.nan_to_num(columns.junk_score, nan=0.0) > rules.junk_threshold
+    junk = junk_scores(columns) > rules.junk_threshold
     flagged = (composite < rules.quality_threshold) | junk | columns.damaged
 
     low = {name: np.nan_to_num(values, nan=1.0) < REASON_BELOW for name, values in signals.items()}

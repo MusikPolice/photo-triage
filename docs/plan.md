@@ -202,9 +202,9 @@ Within a group, items are ranked by quality score to recommend the best keeper.
 | Exposure | Fraction of pixels clipped at 0 or 255; penalty beyond 2% either end. Also a penalty for a mean brightness that is very low or very high, since a dark photo often isn't clipped: sensor noise keeps its shadows off black |
 | Resolution | Megapixels, logistic curve centered at 2 MP |
 | Aesthetic | LAION aesthetic predictor (small MLP on CLIP embeddings) |
-| Junk | CLIP zero-shot vs. prompts: screenshot, receipt, document, whiteboard, accidental/pocket shot, blank frame |
+| Junk | CLIP zero-shot vs. prompts: document, accidental/pocket shot, blank frame, and ordinary photos: "a photo" plus decoys for ordinary pictures CLIP otherwise takes for junk (bright sky, overexposed, black and white, snow, white wall, people, landscape, room). Screenshot, receipt and whiteboard prompts count as ordinary: on the real library almost everything they matched was an ordinary photo (#179), but their prompts still take those pictures from the kinds that are flagged. A blank frame also has no edges: CLIP calls washed-out skies and greyscale photos blank frames too, so that kind counts only when the blur score is below 0.2 |
 
-A composite score (weights configurable) plus junk probability decide entry into the queue (`QUALITY_THRESHOLD`, `JUNK_THRESHOLD`). Each flagged item displays **why** it was flagged ("blurry", "likely screenshot", "overexposed"), which also helps calibrate thresholds.
+A composite score (weights configurable) plus junk probability decide entry into the queue (`QUALITY_THRESHOLD`, `JUNK_THRESHOLD`). Each flagged item displays **why** it was flagged ("blurry", "likely document", "overexposed"), which also helps calibrate thresholds.
 
 **Tuning.** The Quality page's Tune panel has a slider for each weight and both thresholds. As they move, it previews how many items would be flagged, by reason, before anything is saved. Save stores the values for everyone, with the actor, in place of the environment's (§9), so the queue, the lightbox's reasons and the map's quality colouring all use them; the environment's values are the defaults, and Reset goes back to them.
 
@@ -417,8 +417,8 @@ Environment variables, documented in `.env.example`:
 | `CLIP_MODEL` | `ViT-B-32` | CLIP model |
 | `MODELS_DIR` | `~/.cache/photo-triage/models` | Model weights: CLIP's ONNX export, InsightFace's and the aesthetic predictor's (in Docker: `/models`, bind-mounted read-only from a host folder) |
 | `QUALITY_WEIGHTS` | `blur=0.35,exposure=0.2,resolution=0.15,aesthetic=0.3` | Each signal's weight in the composite quality score, a weighted mean; an item with no aesthetic score is scored on the others. A default: the Quality page can override it (§6.8) |
-| `QUALITY_THRESHOLD` | `0.35` | Composite quality score below which items are flagged. A default: the Quality page can override it (§6.8) |
-| `JUNK_THRESHOLD` | `0.7` | Junk probability above which items are flagged. A default: the Quality page can override it (§6.8) |
+| `QUALITY_THRESHOLD` | `0.5` | Composite quality score below which items are flagged. A default: the Quality page can override it (§6.8) |
+| `JUNK_THRESHOLD` | `0.6` | Junk probability above which items are flagged. A default: the Quality page can override it (§6.8) |
 | `DUPLICATE_SIMILARITY_THRESHOLD` | `0.98` | CLIP cosine similarity for duplicate linking |
 | `FACE_MIN_SIZE` | `40` | Minimum face size in pixels |
 | `FACE_MATCH_THRESHOLD` | *(tbd)* | Recognition distance threshold |
@@ -460,7 +460,7 @@ UMAP layout job, atlas generation, deck.gl map with LOD, CLIP text search with h
 Trash directory moves, restore, auto-purge. Metadata write queue with dry-run and write log. CLIP duplicate grouping and review UI. Lasso select and bulk actions on desktop. Calibrate duplicate threshold.
 
 ### Phase 5 — Quality Review
-Heuristic scores, aesthetic predictor, zero-shot junk detection, flag reasons, review queue, reviewed markers in files. Calibrate thresholds against the first 100 flagged items.
+Heuristic scores, aesthetic predictor, zero-shot junk detection, flag reasons, review queue, reviewed markers in files. Calibrate the thresholds on the real library by looking through folders of its thumbnails for each kind: the flagged, those just under the cutoff, and those a prompt change dropped (#179).
 
 ### Phase 6 — Faces
 Pluggable detector/embedder with InsightFace, region import, HDBSCAN clustering, cluster-card labeling UI with merge/split/suggestions, k-NN recognition with confirmation queue, names + MWG regions written to files, person filter and overlay on the map.
@@ -476,10 +476,12 @@ Ollama service, model evaluation (moondream vs. alternatives) on real photos for
 ## 12. Open Questions
 
 - **Tagging model:** moondream vs. Qwen2.5-VL 3B vs. Gemma 3 4B — needs an empirical bake-off on real family photos for caption quality vs. items/min.
-- **Threshold calibration:** quality/junk thresholds, face match distance, UMAP parameters (`n_neighbors`, `min_dist`), the search floor (0.24, CLIP text-to-picture; #116) — all need tuning against the real library. Duplicate similarity is answered below.
+- **Threshold calibration:** face match distance, UMAP parameters (`n_neighbors`, `min_dist`), the search floor (0.24, CLIP text-to-picture; #116) — all need tuning against the real library. Duplicate similarity and the quality and junk thresholds are answered below.
 - **Video aggregation details:** whether 5 frames is enough, how long videos should be sampled, and whether per-frame quality should flag only the worst segment.
 - **Layout churn:** "always re-fit" is the chosen behavior; if reshuffling after each scan proves disorienting, fall back to fitting once and placing new items with `umap.transform()`.
 - ~~**exiftool coverage:** confirm MWG regions and custom XMP namespaces write cleanly to HEIC and MP4/MOV.~~ Answered in Phase 2: they do. HEIC takes no IPTC and QuickTime keywords are one string, so the mapping in §6.10 differs by container.
 - ~~**Vector storage:** plain SQLite blobs + numpy vs. `sqlite-vec` — decide during Phase 2 based on memory footprint and query latency.~~ Answered in Phase 2 (#55): blobs + numpy. On 100k vectors it holds 211 MB in the API against sqlite-vec's 6 MB, but answers a top-100 query in 7 ms (sqlite-vec: 98 ms) and finds every pair at ≥ 0.95 in 45 s (sqlite-vec, one k-nearest query per vector: about 2.4 h). No native extension to ship. `tests/bench/test_vector_storage_bench.py` reproduces it.
 - ~~**Duplicate similarity:** the 0.95 default was a guess.~~ Answered in Phase 4 (#157): 0.98. Over the real library's 32,983 CLIP vectors, pairs at 0.99 and above are identical or near-identical copies, 0.97 to 0.99 are mostly burst shots of one moment, and 0.95 to 0.97 mostly the same subject in different shots. At 0.98, 2,317 groups cover 5,450 items, the largest 42; at 0.95 it was 3,897 groups covering 13,709 items (41% of the library), the largest 692, since groups chain through similar pairs.
+- ~~**Junk threshold:** the 0.7 default was a guess.~~ Answered in Phase 5 (#179): 0.6, flagging documents, accidental shots and blank frames only. On the real library's 32,983 items, CLIP took bright, washed-out and greyscale photos for junk; decoy prompts for ordinary photos and a no-edges rule for blank frames removed most of those. In a review of about 1,100 thumbnails, almost nothing taken for a screenshot (3 of 73), whiteboard (2 of 106) or receipt (0 of 236) was one, so those prompts count as ordinary. At 0.6 the rest flag about 630 items, 83% of them junk, and find 85% of the junk the review saw; 0.7 flagged as many, under half of them junk.
+- ~~**Quality threshold:** the 0.35 default was a guess.~~ Answered in Phase 5 (#179): 0.5. At 0.35 only 60 of the 32,983 items fell below it, and 92% of those were poor photos, but so were 91% of a sample of 120 from 0.35 to 0.5. Above 0.5 the share falls away: 10% of a sample of 120 from 0.5 to 0.65 were poor. 0.5 flags 423 items on the composite.
 - ~~**Mobile map performance:** whether 100k points + atlases are smooth on the household's actual phones; fallback is dots-only on mobile.~~ Answered in Phase 3 (#119): thumbnails stay on phones. With 100k synthetic items and 24 atlas sheets (`just map-stack`), desktop Chrome holds 60 fps and the household's phone pans and zooms smoothly. The points download is 1.7 MB and each sheet about 5 MB.

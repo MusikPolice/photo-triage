@@ -35,7 +35,7 @@ def _scores(**changes: object) -> Scores:
 def test_the_rules_come_from_the_settings(settings: Settings) -> None:
     rules = quality_rules(settings)
     assert rules.weights == {"blur": 0.35, "exposure": 0.2, "resolution": 0.15, "aesthetic": 0.3}
-    assert (rules.quality_threshold, rules.junk_threshold) == (0.35, 0.7)
+    assert (rules.quality_threshold, rules.junk_threshold) == (0.5, 0.6)
 
 
 def test_the_composite_is_the_weighted_mean_of_the_signals() -> None:
@@ -153,3 +153,25 @@ def test_composites_match_each_item_s_verdict() -> None:
         {7: judge(GOOD, False, RULES).composite, 3: judge(worse, False, RULES).composite}
     )
     assert composites({}, RULES) == {}
+
+
+@pytest.mark.parametrize(
+    ("blur", "flagged", "reasons"),
+    [
+        (0.05, True, ("likely blank frame", "blurry")),  # no edges: a blank frame
+        (0.9, False, ()),  # a washed-out sky: sharp, so not one
+    ],
+)
+def test_a_blank_frame_counts_only_without_edges(
+    blur: float, flagged: bool, reasons: tuple[str, ...]
+) -> None:
+    scores = dataclasses.replace(
+        GOOD, blur=blur, junk_label="blank frame", junk_score=0.95, aesthetic=None
+    )
+    verdict = judge(scores, False, RULES)
+    assert (verdict.flagged, verdict.reasons) == (flagged, reasons)
+
+
+def test_other_junk_kinds_count_however_sharp() -> None:
+    scores = dataclasses.replace(GOOD, blur=0.95, junk_label="screenshot", junk_score=0.95)
+    assert judge(scores, False, RULES).reasons == ("likely screenshot",)

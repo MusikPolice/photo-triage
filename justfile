@@ -192,6 +192,14 @@ e2e *args:
 dry-run-full *args:
     scripts/dry_run_full.sh "$@"
 
+# Quality scores and flagged counts at candidate thresholds, read-only, numbers only (#179)
+quality-report *args:
+    uv run --no-sync --project backend python scripts/quality_report.py {{args}}
+
+# Folders of the dry run's thumbnails by kind of flag, outside the repo, for judging (#179)
+junk-folders *args:
+    uv run --no-sync --project backend python scripts/junk_folders.py {{args}}
+
 # Every pre-commit hook against every file
 pre-commit:
     pre-commit run --all-files
