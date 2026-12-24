@@ -14,6 +14,7 @@ on:
   pull_request:
     paths:
       - backend/src/photo_triage/ml/**
+      - backend/src/photo_triage/pipeline/faces.py
       - backend/tests/models/**
       - backend/uv.lock
       - scripts/export_clip_onnx.py
@@ -29,6 +30,10 @@ concurrency:
 jobs:
   models:
     runs-on: ubuntu-24.04
+    env:
+      # The same pack and digest as scripts/bootstrap.sh.
+      BUFFALO_L_URL: https://github.com/deepinsight/insightface/releases/download/v0.7/buffalo_l.zip
+      BUFFALO_L_SHA256: 80ffe37d8a5940d59a7384c201a2a38d4741f2f3c51eef46ebb28218a7b0ca2f
     steps:
       - uses: actions/checkout@v7
 
@@ -51,6 +56,22 @@ jobs:
             ~/.cache/huggingface
             ~/.cache/photo-triage/models/clip
           key: clip-${{ hashFiles('scripts/export_clip_onnx.py', 'backend/uv.lock') }}
+
+      # InsightFace's buffalo_l pack, as scripts/bootstrap.sh fetches it.
+      - uses: actions/cache@v6
+        id: faces
+        with:
+          path: ~/.cache/photo-triage/models/insightface
+          key: insightface-buffalo_l-${{ env.BUFFALO_L_SHA256 }}
+
+      - name: Download InsightFace
+        if: steps.faces.outputs.cache-hit != 'true'
+        run: |
+          zip="$RUNNER_TEMP/buffalo_l.zip"
+          curl -fsSL --retry 3 -o "$zip" "$BUFFALO_L_URL"
+          echo "$BUFFALO_L_SHA256  $zip" | sha256sum -c -
+          mkdir -p ~/.cache/photo-triage/models/insightface/buffalo_l
+          unzip -q "$zip" -d ~/.cache/photo-triage/models/insightface/buffalo_l
 
       # All groups: the tests compare with open_clip, from the export group.
       - name: Install dependencies

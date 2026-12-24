@@ -1,7 +1,8 @@
 """No escape, and the library is untouched (dev-environment §7): a full worker run over
-a copy of the tier-1 fixtures, through every Phase 2 stage with the fake embedder,
-changes nothing but `DATA_DIR`, and leaves every library file as it was. Nor does
-showing every item in the lightbox afterwards, converting the HEICs and an HEVC video.
+a copy of the tier-1 fixtures, through every stage with the fake embedder and the
+fake face model (the `faces` stage among them), changes nothing but `DATA_DIR`, and
+leaves every library file as it was. Nor does showing every item in the lightbox
+afterwards, converting the HEICs and an HEVC video.
 
 The run is `python -m photo_triage.worker`'s own `main`: a walk, then `--once`. The
 temp root holds `PHOTO_DIR`, `TRASH_DIR` and `DATA_DIR`, plus a home folder, a temp
@@ -27,8 +28,9 @@ from sqlalchemy.engine import Engine
 from starlette.testclient import TestClient
 
 from photo_triage.api.app import create_app
-from photo_triage.db.models import Item, ItemStatus
+from photo_triage.db.models import Face, Item, ItemStatus
 from photo_triage.ml import FakeClip
+from photo_triage.ml.faces import FakeFaces
 from photo_triage.pipeline import thumbnails
 from photo_triage.settings import Settings
 from photo_triage.worker.__main__ import main
@@ -114,7 +116,7 @@ def run_worker(
     def run() -> Run:
         before = snapshot(tmp_path)
         assert main(["scan"]) == 0
-        assert main(["--once"], clip=FakeClip()) == 0
+        assert main(["--once"], clip=FakeClip(), faces=FakeFaces()) == 0
         return Run(tmp_path, settings, before, snapshot(tmp_path))
 
     return run
@@ -125,9 +127,12 @@ def _relative(run: Run, path: Path) -> Path:
 
 
 def test_a_full_worker_run_changes_nothing_outside_data_dir(
-    run_worker: Callable[[], Run],
+    run_worker: Callable[[], Run], migrated: Engine
 ) -> None:
     run = run_worker()
+    with migrated.connect() as connection:
+        faces = connection.scalar(sa.select(sa.func.count()).select_from(Face))
+    assert faces  # the faces stage ran, reading every photo and frame
 
     changed = differences(run.before, run.after)
     data = _relative(run, run.settings.data_dir)
