@@ -205,7 +205,7 @@ If you use the VS Code extension, open the repo through Remote-WSL (step 9) and 
 | `just fixtures` | Regenerate the synthetic test photos and videos in `backend/tests/fixtures/synthetic/` |
 | `just bench` | Benchmarks on large synthetic data, such as the Activity page's job counts over 1M jobs (slow) |
 | `just e2e` | Playwright end-to-end tests against `just stack` |
-| `just check` | Everything CI runs: format, lint, pyright, import contracts, tests, coverage, frontend checks, API types contract |
+| `just check` | The gate before a PR merges (CI runs only on `main`): format, lint, pyright, import contracts, tests, coverage, frontend checks, API types contract, migrations, audit |
 | `just db-migrate` | Create or upgrade the database, backing it up first. The API and worker refuse to start until it's at the newest revision |
 | `just api-types` | Regenerate the frontend's TypeScript API types after changing the API |
 | `just dry-run-full` | The stack against the whole library at `/mnt/pictures`, read-only, with writes off and its data in `~/.cache/photo-triage/dry-run`, to measure the pipeline at scale. `just dry-run-full report` prints the numbers so far; `just dry-run-full down` stops it |

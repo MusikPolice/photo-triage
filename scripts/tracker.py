@@ -6,12 +6,18 @@ that fits in one PR, and each PR closes its issue. This script owns the
 mechanical steps so they happen the same way every time:
 
   setup                 create or refresh phase milestones and labels (idempotent)
-  status                current phase, its issues (in progress / ready / blocked), open PRs
+  status                a broken main first, then the current phase, its issues
+                        (in progress / ready / blocked) and open PRs
   new DRAFT... [--dry-run]  validate issue drafts, then file them in the order given
   start N               branch N-slug off origin/main, assign the issue, label it in-progress
-  finish SUMMARY        run `just check`, push, and open or update the PR closing the issue
+  finish SUMMARY        run `just check`, push, mark the commit local-check, and open or
+                        update the PR closing the issue
+  verify N              run `just check` on PR N's head, mark it local-check, and take it
+                        out of draft (for PRs `finish` didn't open: Dependabot's, or ones
+                        without an issue, which are opened as drafts)
   feedback [N]          print the reviews and comments on PR N (default: this branch's PR)
-  merge N               squash-merge PR N once CI is green, unless it touches a sensitive path
+  merge N               squash-merge PR N once its head passed local-check, unless it touches
+                        a sensitive path
 
 Issue draft format (docs/plan.md and docs/dev-environment.md sections are
 cited as "plan §6.11" or "dev-environment §7"):
@@ -80,6 +86,11 @@ DOCS = {
 
 IN_PROGRESS = "in-progress"
 NEEDS_REVIEW = "needs-human-review"
+MAIN_BROKEN = "main-broken"
+# The commit status `finish` and `verify` set once `just check` passes on a PR's
+# head. CI doesn't run on PRs; this is the gate, and main's branch protection
+# requires it (dev-environment §8, §9).
+LOCAL_CHECK = "local-check"
 AREA_LABELS = {
     "backend": ("1d76db", "Python backend: API, worker, pipeline, files"),
     "frontend": ("5319e7", "Svelte and deck.gl frontend"),
@@ -92,17 +103,17 @@ LABELS = {
     **KIND_LABELS,
     IN_PROGRESS: ("fbca04", "Being worked on in an open branch"),
     NEEDS_REVIEW: ("b60205", "Touches a sensitive path; the user reviews and merges it"),
+    MAIN_BROKEN: ("e99695", "CI failed on main; fix it before anything else"),
 }
 
 # A PR that adds, changes, removes or renames anything under these paths is
 # merged by the user, not by `merge` (dev-environment §9). An entry ending in
 # "/" is a directory; anything else is one file. This file is on the list, so
 # changing the list itself needs review. `docs/dev-reference.md` is left off on
-# purpose: it describes how things are, which nearly every PR updates, while the
-# decisions stay in dev-environment (#138).
+# purpose: it describes how things are, which nearly every PR updates. So are
+# `docs/plan.md` and `docs/dev-environment.md`: a change to either is agreed with
+# the user in the session before it's made, and they read the diff after merge.
 SENSITIVE_PATHS = (
-    "docs/plan.md",
-    "docs/dev-environment.md",
     "CLAUDE.md",
     ".claude/",
     ".github/",
@@ -530,6 +541,42 @@ def ci_problems(rollup: list[dict[str, Any]]) -> list[str]:
     return problems
 
 
+def local_check_problems(rollup: list[dict[str, Any]]) -> list[str]:
+    """Why the PR's head can't merge yet: no passing local-check status, or other
+    checks (the model tier, on PRs that touch it) pending or failing."""
+    statuses = [
+        c
+        for c in rollup
+        if c.get("__typename") == "StatusContext" and c.get("context") == LOCAL_CHECK
+    ]
+    if not statuses:
+        return [f"no {LOCAL_CHECK} status on the head commit; run `finish` or `verify`"]
+    return ci_problems(rollup)
+
+
+def mark_local_check(sha: str) -> None:
+    gh(
+        "api",
+        "-X",
+        "POST",
+        f"repos/{{owner}}/{{repo}}/statuses/{sha}",
+        "-f",
+        "state=success",
+        "-f",
+        f"context={LOCAL_CHECK}",
+        "-f",
+        "description=just check passed",
+    )
+    print(f"Marked {sha[:12]} {LOCAL_CHECK}")
+
+
+def run_just_check() -> None:
+    just = ["just"] if shutil.which("just") else ["mise", "exec", "--", "just"]
+    print("Running just check ...", flush=True)
+    if subprocess.run([*just, "check"], cwd=REPO_ROOT, check=False).returncode != 0:
+        fail("`just check` failed; fix it before opening the PR")
+
+
 def require_clean_tree() -> None:
     if git("status", "--porcelain"):
         fail("working tree has uncommitted changes; commit or stash them first")
@@ -618,6 +665,14 @@ def cmd_setup(_: argparse.Namespace) -> None:
 
 
 def cmd_status(_: argparse.Namespace) -> None:
+    broken = gh_json(
+        "issue", "list", "--label", MAIN_BROKEN, "--state", "open", "--json", "number,title,url"
+    )
+    if broken:
+        print("Main is broken. Fix this before anything else:")
+        for i in broken:
+            print(f"  #{i['number']} {i['title']} {i['url']}")
+        print()
     phases = sorted(
         (m for m in milestones() if phase_number(m["title"]) is not None),
         key=lambda m: phase_number(m["title"]) or 0,
@@ -783,16 +838,10 @@ def cmd_finish(args: argparse.Namespace) -> None:
     git("fetch", "origin", "main")
     if git("rev-list", "--count", f"origin/main..{branch}") == "0":
         fail("no commits on this branch beyond origin/main")
-    behind = git("rev-list", "--count", f"{branch}..origin/main")
-    if behind != "0":
-        fail(f"branch is {behind} commit(s) behind origin/main; rebase onto it first")
 
-    just = ["just"] if shutil.which("just") else ["mise", "exec", "--", "just"]
-    print("Running just check ...", flush=True)
-    if subprocess.run([*just, "check"], cwd=REPO_ROOT, check=False).returncode != 0:
-        fail("`just check` failed; fix it before opening the PR")
-
+    run_just_check()
     git("push", "--force-with-lease", "-u", "origin", branch)
+    mark_local_check(git("rev-parse", "HEAD"))
     if shots:
         summary = embed_screenshots(summary, publish_screenshots(number, shots))
         print(f"Published {len(shots)} screenshot(s) to the {SCREENSHOTS_BRANCH} branch")
@@ -845,6 +894,34 @@ def cmd_feedback(args: argparse.Namespace) -> None:
     print(format_feedback(pr))
 
 
+def cmd_verify(args: argparse.Namespace) -> None:
+    number = args.number
+    pr = gh_json("pr", "view", str(number), "--json", "state,isDraft,headRefOid,url")
+    if pr["state"] != "OPEN":
+        fail(f"PR #{number} is {pr['state'].lower()}")
+    require_clean_tree()
+    back = git("branch", "--show-current")
+    gh("pr", "checkout", str(number), "--force")
+    try:
+        if git("rev-parse", "HEAD") != pr["headRefOid"]:
+            fail(f"PR #{number}'s head moved while checking it out; run verify again")
+        # Its dependencies may differ from this checkout's (Dependabot's do).
+        just = ["just"] if shutil.which("just") else ["mise", "exec", "--", "just"]
+        for recipe in ("sync", "web-sync"):
+            subprocess.run([*just, recipe], cwd=REPO_ROOT, check=True)
+        run_just_check()
+        mark_local_check(pr["headRefOid"])
+        # A PR without an issue is opened as a draft, and is ready for review
+        # only once it has passed.
+        if pr["isDraft"]:
+            gh("pr", "ready", str(number))
+            print(f"Marked PR #{number} ready for review")
+    finally:
+        if back:
+            git("switch", back)
+    print(f"{pr['url']} passed {LOCAL_CHECK}; the environment has its dependencies")
+
+
 def cmd_merge(args: argparse.Namespace) -> None:
     number = args.number
     pr = gh_json(
@@ -852,7 +929,7 @@ def cmd_merge(args: argparse.Namespace) -> None:
         "view",
         str(number),
         "--json",
-        "state,isDraft,baseRefName,headRefOid,url,statusCheckRollup",
+        "state,isDraft,baseRefName,headRefOid,url,mergeable,statusCheckRollup",
     )
     if pr["state"] != "OPEN":
         fail(f"PR #{number} is {pr['state'].lower()}")
@@ -874,18 +951,24 @@ def cmd_merge(args: argparse.Namespace) -> None:
             f"{listing}\nLabelled it {NEEDS_REVIEW}. Give the user {pr['url']}."
         )
 
-    problems = ci_problems(pr["statusCheckRollup"] or [])
+    if pr.get("mergeable") == "CONFLICTING":
+        fail(f"PR #{number} conflicts with main; rebase, resolve, and run finish again")
+    problems = local_check_problems(pr["statusCheckRollup"] or [])
     if problems:
         fail(
-            f"CI on PR #{number} isn't green yet:\n"
+            f"PR #{number} can't merge yet:\n"
             + "\n".join(f"  - {p}" for p in problems)
-            + f"\nWait with `gh pr checks {number} --watch`, then run merge again."
+            + f"\nFix that, or wait with `gh pr checks {number} --watch`, then merge again."
         )
 
     # --match-head-commit makes GitHub refuse if anything was pushed after the
     # files and checks above were read.
     gh("pr", "merge", str(number), "--squash", "--match-head-commit", head)
     print(f"Merged {pr['url']}")
+    print(
+        "CI runs on main now. Watch it with `gh run list --branch main --limit 4`; "
+        f"a failure opens a {MAIN_BROKEN} issue, which comes before anything else."
+    )
 
 
 def main(argv: list[str]) -> None:
@@ -905,13 +988,18 @@ def main(argv: list[str]) -> None:
     p.add_argument("number", type=int)
     p.add_argument("--force", action="store_true", help="start even if dependencies are open")
     p.set_defaults(func=cmd_start)
-    p = sub.add_parser("finish", help="run just check, push, and open or update the PR")
+    p = sub.add_parser(
+        "finish", help="run just check, push, mark local-check, and open or update the PR"
+    )
     p.add_argument("summary", help="markdown file with Summary and Verification sections")
     p.set_defaults(func=cmd_finish)
     p = sub.add_parser("feedback", help="print the reviews and comments on a PR")
     p.add_argument("number", type=int, nargs="?", help="PR number (default: this branch's PR)")
     p.set_defaults(func=cmd_feedback)
-    p = sub.add_parser("merge", help="squash-merge a PR on green CI unless it's sensitive")
+    p = sub.add_parser("verify", help="run just check on a PR's head and mark local-check")
+    p.add_argument("number", type=int)
+    p.set_defaults(func=cmd_verify)
+    p = sub.add_parser("merge", help="squash-merge a PR that passed local-check, unless sensitive")
     p.add_argument("number", type=int)
     p.set_defaults(func=cmd_merge)
     args = parser.parse_args(argv)

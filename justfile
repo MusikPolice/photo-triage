@@ -204,5 +204,10 @@ junk-folders *args:
 pre-commit:
     pre-commit run --all-files
 
-# Everything CI runs on a PR (except audit, which needs the network)
-check: pre-commit lint typecheck test web-check contract
+# Migrations: up from empty, down, up again; alembic check; none already on main changed
+migrations-check:
+    scripts/check_migrations.sh
+
+# The gate before a PR merges (CI doesn't run on PRs): everything CI runs on main
+# except the image build, the model tier and E2E (dev-environment §8)
+check: pre-commit lint typecheck test web-check contract migrations-check audit

@@ -1,6 +1,7 @@
 # The model tier (docs/dev-environment.md §6, §8): `pytest -m models`, the real ML
 # models on the tier-1 fixtures. Slow and needs ~1 GB of weights, so it runs on
-# main, nightly, and on PRs that touch the adapters or the export, not on every PR.
+# main, nightly, and on PRs that touch the adapters or the export (`just check` leaves
+# it out), not on every PR.
 # Not a required check.
 name: Models
 
