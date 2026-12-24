@@ -55,6 +55,7 @@ accepted: the repo is public, and other screenshots may show real photos.
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
 import re
@@ -894,5 +895,14 @@ def main(argv: list[str]) -> None:
     args.func(args)
 
 
+def use_utf8(*streams: object) -> None:
+    """Print UTF-8 whatever the console's encoding: under Windows Python, cp1252
+    can't print the "—" in milestone names or the "→" in issue bodies."""
+    for stream in streams:
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(encoding="utf-8")
+
+
 if __name__ == "__main__":
+    use_utf8(sys.stdout, sys.stderr)
     main(sys.argv[1:])
