@@ -35,7 +35,7 @@ def _scores(**changes: object) -> Scores:
 def test_the_rules_come_from_the_settings(settings: Settings) -> None:
     rules = quality_rules(settings)
     assert rules.weights == {"blur": 0.35, "exposure": 0.2, "resolution": 0.15, "aesthetic": 0.3}
-    assert (rules.quality_threshold, rules.junk_threshold) == (0.35, 0.6)
+    assert (rules.quality_threshold, rules.junk_threshold) == (0.5, 0.6)
 
 
 def test_the_composite_is_the_weighted_mean_of_the_signals() -> None:

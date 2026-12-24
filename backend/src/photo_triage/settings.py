@@ -188,8 +188,10 @@ class Settings(BaseSettings):
     )
     """Each signal's weight in the composite quality score (plan §6.8)."""
 
-    quality_threshold: Annotated[float, Field(ge=0, le=1)] = 0.35
-    """Composite quality score below which an item is flagged (plan §6.8)."""
+    quality_threshold: Annotated[float, Field(ge=0, le=1)] = 0.5
+    """Composite quality score below which an item is flagged (plan §6.8). Calibrated
+    on the real library (#179): in a review of its thumbnails, most composites from
+    0.35 to 0.5 were poor photos (78%), and most from 0.5 to 0.65 were fine."""
 
     junk_threshold: Annotated[float, Field(ge=0, le=1)] = 0.6
     """Junk probability above which an item is flagged (plan §6.8). Calibrated on the
