@@ -11,6 +11,7 @@ describe("parseShotArgs", () => {
       clicks: [],
       wait: null,
       scheme: "light",
+      waitAfter: null,
       noop: 0,
       base: null,
     });
@@ -32,10 +33,13 @@ describe("parseShotArgs", () => {
       "resumed",
       "--scheme",
       "dark",
+      "--wait-after",
+      "text=Pause all",
     ]);
     expect(options).toMatchObject({
       noop: 200,
       wait: "h2",
+      waitAfter: "text=Pause all",
       clicks: ["text=Pause all", "text=Resume all"],
       viewports: ["phone"],
       name: "resumed",

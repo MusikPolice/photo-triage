@@ -20,6 +20,9 @@ from typing import Literal
 from photo_triage.db.migrate import SchemaError, check_schema
 from photo_triage.settings import ENV_FILE, SettingsError, load_settings
 
+UTC_NAMES = frozenset({"UTC", "Etc/UTC", "Etc/Universal", "Universal", "Etc/Zulu", "Zulu"})
+"""What `TZ` is when it's unset or left as UTC: no household's timezone."""
+
 REAL_LIBRARY = Path("/mnt/pictures")
 """The real photo library, mounted read-only in dev (dev-environment §1)."""
 
@@ -46,6 +49,18 @@ def run_checks(real_library: Path = REAL_LIBRARY) -> list[Result]:
         results.append(Result("fail", str(e)))
         return results
     results.append(Result("ok", f"settings are valid: {settings.summary()}"))
+
+    if settings.tz.key in UTC_NAMES:
+        results.append(
+            Result(
+                "warn",
+                f"TZ is {settings.tz.key}, the default. Set it to the household's timezone "
+                "(e.g. TZ=America/Toronto),\nor Android videos' capture times and quiet "
+                "hours are taken as UTC (plan §9).",
+            )
+        )
+    else:
+        results.append(Result("ok", f"TZ is {settings.tz.key}"))
 
     photo_dir = settings.photo_dir.resolve()
     if photo_dir.is_relative_to(real_library):
