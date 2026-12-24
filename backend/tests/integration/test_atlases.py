@@ -14,6 +14,7 @@ from sqlalchemy.orm import sessionmaker
 from photo_triage.api.app import create_app
 from photo_triage.db.models import Item, ItemStatus, Job, JobStatus, Layout, MediaType
 from photo_triage.ml import FakeClip
+from photo_triage.ml.faces import FakeFaces
 from photo_triage.pipeline import atlases
 from photo_triage.pipeline.thumbnails import Thumbnail, thumbnail_path
 from photo_triage.settings import Settings
@@ -354,7 +355,7 @@ def test_worker_once_packs_the_tier_1_fixtures(
     (library / "broken" / "truncated.jpg").unlink()
 
     assert main(["scan"]) == 0
-    assert main(["--once"], clip=FakeClip()) == 0
+    assert main(["--once"], clip=FakeClip(), faces=FakeFaces()) == 0
 
     with sessionmaker(migrated)() as session:
         laid_out = set(session.scalars(sa.select(Layout.item_id)))

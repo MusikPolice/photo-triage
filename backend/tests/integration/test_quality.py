@@ -21,6 +21,7 @@ from photo_triage.db.models import Embedding, Item, JobStatus, MediaType, Qualit
 from photo_triage.files import ExifTool
 from photo_triage.ml import FakeClip
 from photo_triage.ml.aesthetic import FakeHead, weights_path
+from photo_triage.ml.faces import FakeFaces
 from photo_triage.pipeline.embed import from_blob
 from photo_triage.pipeline.junk import JunkDetector
 from photo_triage.pipeline.quality import aesthetic_score
@@ -49,7 +50,7 @@ def test_worker_once_scores_every_supported_item_once(
         monkeypatch.setenv(name, str(getattr(settings, name.lower())))
 
     assert main(["scan"]) == 0
-    assert main(["--once"], clip=FakeClip()) == 0
+    assert main(["--once"], clip=FakeClip(), faces=FakeFaces()) == 0
 
     with Session(migrated) as session:
         rows = list(session.scalars(sa.select(Quality)))

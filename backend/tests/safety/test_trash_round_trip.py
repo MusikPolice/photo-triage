@@ -19,6 +19,7 @@ from test_no_escape import Snapshot, differences, outside, snapshot
 from photo_triage.api.app import create_app
 from photo_triage.db.models import Item, ItemStatus
 from photo_triage.ml import FakeClip
+from photo_triage.ml.faces import FakeFaces
 from photo_triage.settings import TRASH_FOLDER, Settings
 from photo_triage.worker.__main__ import main
 
@@ -42,7 +43,7 @@ def processed(
     for name in ("PHOTO_DIR", "TRASH_DIR", "DATA_DIR", "MODELS_DIR"):
         monkeypatch.setenv(name, str(getattr(inside, name.lower())))
     assert main(["scan"]) == 0
-    assert main(["--once"], clip=FakeClip()) == 0
+    assert main(["--once"], clip=FakeClip(), faces=FakeFaces()) == 0
     return inside
 
 

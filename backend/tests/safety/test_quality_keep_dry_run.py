@@ -14,6 +14,7 @@ from test_no_escape import differences, outside, snapshot
 from photo_triage.api.app import create_app
 from photo_triage.db.models import MetadataWrite, WriteStatus
 from photo_triage.ml import FakeClip
+from photo_triage.ml.faces import FakeFaces
 from photo_triage.settings import Settings
 from photo_triage.worker.__main__ import main
 
@@ -30,7 +31,7 @@ def test_a_keep_with_writes_off_changes_no_file(
         monkeypatch.setenv(name, str(getattr(settings, name.lower())))
     clip = FakeClip()
     assert main(["scan"]) == 0
-    assert main(["--once"], clip=clip) == 0
+    assert main(["--once"], clip=clip, faces=FakeFaces()) == 0
     before = snapshot(tmp_path)
 
     with TestClient(create_app(settings)) as client:
@@ -41,7 +42,7 @@ def test_a_keep_with_writes_off_changes_no_file(
             f"/api/quality/{found['item']['id']}/decide", json={**reviewer, "action": "keep"}
         )
         assert response.status_code == 200, response.text
-    assert main(["--once"], clip=clip) == 0
+    assert main(["--once"], clip=clip, faces=FakeFaces()) == 0
 
     with Session(migrated) as session:
         statuses = list(session.scalars(sa.select(MetadataWrite.status)))

@@ -16,6 +16,7 @@ from photo_triage.api.app import create_app
 from photo_triage.db.models import Item, ItemFrame, Job, JobStatus
 from photo_triage.files import ExifTool
 from photo_triage.ml import FakeClip
+from photo_triage.ml.faces import FakeFaces
 from photo_triage.pipeline.frames import frame_path
 from photo_triage.pipeline.thumbnails import MAP_SIZE, Thumbnail, draw, encode, thumbnail_path
 from photo_triage.settings import Settings
@@ -46,7 +47,13 @@ class Pipeline:
         self.worker = Worker(
             self.engine,
             build_runners(
-                settings, self.engine, self.queue, self.clock, self.exiftool, clip=FakeClip()
+                settings,
+                self.engine,
+                self.queue,
+                self.clock,
+                self.exiftool,
+                clip=FakeClip(),
+                faces=FakeFaces(),
             ),
             queue=self.queue,
             clock=self.clock,

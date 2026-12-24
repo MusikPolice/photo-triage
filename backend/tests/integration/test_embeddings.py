@@ -137,7 +137,7 @@ def test_worker_once_gives_every_supported_item_one_embedding(
     monkeypatch.setenv("MODELS_DIR", str(settings.models_dir))
 
     assert main(["scan"]) == 0
-    assert main(["--once"], clip=FakeClip()) == 0
+    assert main(["--once"], clip=FakeClip(), faces=FakeFaces()) == 0
 
     with Session(migrated) as session:
         rows = list(session.scalars(sa.select(Embedding)))
