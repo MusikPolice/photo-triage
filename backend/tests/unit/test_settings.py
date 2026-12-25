@@ -45,6 +45,7 @@ PUBLIC_SETTINGS = {
     "duplicate_similarity_threshold",
     "face_min_size",
     "face_detection_threshold",
+    "face_cluster_min_size",
     "trash_retention_days",
     "exif_writes_enabled",
     "worker_noop_stage",

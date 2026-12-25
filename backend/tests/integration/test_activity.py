@@ -49,6 +49,7 @@ STAGES_IN_ORDER = [
     "clip",
     "quality",
     "faces",
+    "face_clusters",
     "recognize",
     "layout",
     "duplicates",

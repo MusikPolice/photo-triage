@@ -210,6 +210,9 @@ class Settings(BaseSettings):
     face_detection_threshold: Annotated[float, Field(ge=0, le=1)] = 0.5
     """The detector score below which a face is dropped (plan §6.9). SCRFD's own
     default; calibrated on the real library later in Phase 6."""
+    face_cluster_min_size: Annotated[int, Field(ge=2)] = 3
+    """The fewest faces HDBSCAN makes a cluster of (plan §6.9 step 2); fewer are
+    clusters of one each. Calibrated on the real library later in Phase 6."""
 
     trash_retention_days: Annotated[int, Field(ge=1)] = 30
     """Days a trashed file stays in the trash before it's purged (plan §6.8)."""

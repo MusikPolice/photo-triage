@@ -48,6 +48,8 @@ class Stage(StrEnum):
     CLIP = "clip"
     QUALITY = "quality"
     FACES = "faces"
+    FACE_CLUSTERS = "face_clusters"
+    """Groups the faces with no person, once `faces` has nothing left to do."""
     RECOGNIZE = "recognize"
     LAYOUT = "layout"
     DUPLICATES = "duplicates"
@@ -76,13 +78,14 @@ PRIORITY: dict[Stage, int] = {
     Stage.LAYOUT: 4,
     Stage.ATLASES: 4,
     Stage.DUPLICATES: 8,  # batch
+    Stage.FACE_CLUSTERS: 8,  # batch, after the faces it groups
     Stage.PURGE: 8,  # batch, daily
     Stage.LLM_TAG: 9,
     Stage.NOOP: 10,
 }
 """Lower runs first: metadata writes > walk > reading metadata > scan > thumbnails,
-layout and atlases > CLIP > quality > faces > duplicate grouping and the purge > LLM
-tagging, so the map and search become usable first, and the map grows while CLIP
+layout and atlases > CLIP > quality > faces > duplicate grouping, face clustering and
+the purge > LLM tagging, so the map and search become usable first, and the map grows while CLIP
 works through a backfill. Reading metadata comes before the scans still to do, so an
 item's capture date is read soon after its scan rather than after the last scan. A
 layout fit is queued only when one is due (`photo_triage.worker.layout_schedule`),
@@ -92,7 +95,15 @@ Each job stores its priority when it's queued; a change here needs a migration t
 re-prioritises the open jobs, as `0023` does."""
 
 BATCH_STAGES = frozenset(
-    {Stage.WALK, Stage.LAYOUT, Stage.DUPLICATES, Stage.PURGE, Stage.ATLASES, Stage.NOOP}
+    {
+        Stage.WALK,
+        Stage.LAYOUT,
+        Stage.DUPLICATES,
+        Stage.FACE_CLUSTERS,
+        Stage.PURGE,
+        Stage.ATLASES,
+        Stage.NOOP,
+    }
 )
 """Stages whose jobs cover the whole library rather than one item."""
 
