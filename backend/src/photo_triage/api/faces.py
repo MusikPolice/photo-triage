@@ -15,8 +15,14 @@ actions on them, each recording its actor (plan §10).
   the stranger's new faces stay hidden. Ignored people aren't listed or written to
   files.
 - **Crops** are cut from the original and cached (`photo_triage.pipeline.face_crops`).
+- **A person's items** (`GET /api/people/items`) are what the map's person chips
+  light: the active items with a face of each person asked for (plan §6.4
+  "Filters"). Search finds people's names in its query with `people_in_query`
+  (plan §6.5 step 1).
 """
 
+import re
+import unicodedata
 from pathlib import Path
 from typing import Annotated
 
@@ -74,6 +80,16 @@ class PersonSummary(BaseModel):
     id: int
     name: str
     face_count: int
+
+
+class PersonRef(BaseModel):
+    id: int
+    name: str
+
+
+class PersonItems(BaseModel):
+    item_ids: list[int]
+    """The active items with a face of every person asked for, by id."""
 
 
 class NameCluster(BaseModel):
@@ -208,6 +224,94 @@ def people(
         for person_id, name, count in session.execute(query)
         if name is not None  # never, by the query
     ]
+
+
+MAX_PEOPLE = 20
+"""People in one filter: more than anyone picks as chips."""
+
+
+@router.get("/people/items")
+def person_items(
+    session: DbSession,
+    ids: Annotated[list[int], Query(min_length=1, max_length=MAX_PEOPLE)],
+) -> PersonItems:
+    """The items with every one of the people `ids` in them, for the person chips."""
+    return PersonItems(item_ids=items_with_people(session, ids))
+
+
+def items_with_people(session: Session, person_ids: list[int]) -> list[int]:
+    """The active items with a face, not marked "not a face", of each of the people."""
+    wanted = list(dict.fromkeys(person_ids))
+    return list(
+        session.scalars(
+            sa.select(Face.item_id)
+            .join(Item, Item.id == Face.item_id)
+            .where(
+                Face.person_id.in_(wanted),
+                Face.rejected_at.is_(None),
+                Item.status == ItemStatus.ACTIVE,
+            )
+            .group_by(Face.item_id)
+            .having(sa.func.count(sa.distinct(Face.person_id)) == len(wanted))
+            .order_by(Face.item_id)
+        )
+    )
+
+
+def _fold(text: str) -> str:
+    """Lower case, with accents taken off, for matching names."""
+    decomposed = unicodedata.normalize("NFD", text.casefold())
+    return "".join(c for c in decomposed if not unicodedata.combining(c))
+
+
+_WORD = re.compile(r"[^\W_]+(?:['\u2019-][^\W_]+)*")
+"""A word of a query or a name: letters and digits, with ' (straight or curly) or -
+inside it."""
+
+
+def people_in_query(session: Session, query: str) -> tuple[list[PersonRef], str]:
+    """The named people `query` names, and the rest of it.
+
+    A person is named by their whole name, as words of the query in order, ignoring
+    case and accents, or by their first word alone when no one else's name starts
+    with it. Longer names are matched first, so "Ada Lovelace" isn't taken for
+    "Ada"."""
+    people = [
+        (person_id, name)
+        for person_id, name in session.execute(
+            sa.select(Person.id, Person.name).where(
+                Person.ignored.is_(False), Person.name.is_not(None)
+            )
+        )
+        if name is not None
+    ]
+    words = _WORD.findall(query)
+    folded = [_fold(w) for w in words]
+    used = [False] * len(words)
+    found: dict[int, PersonRef] = {}
+
+    def claim(person_id: int, name: str, start: int, length: int) -> None:
+        for i in range(start, start + length):
+            used[i] = True
+        found.setdefault(person_id, PersonRef(id=person_id, name=name))
+
+    by_length = sorted(people, key=lambda p: -len(_WORD.findall(p[1])))
+    for person_id, name in by_length:
+        parts = [_fold(w) for w in _WORD.findall(name)]
+        for start in range(len(words) - len(parts) + 1):
+            span = range(start, start + len(parts))
+            if parts and all(not used[i] and folded[i] == parts[i - start] for i in span):
+                claim(person_id, name, start, len(parts))
+    firsts: dict[str, list[tuple[int, str]]] = {}
+    for person_id, name in people:
+        if parts := _WORD.findall(name):
+            firsts.setdefault(_fold(parts[0]), []).append((person_id, name))
+    for i, word in enumerate(folded):
+        owners = firsts.get(word, [])
+        if not used[i] and len(owners) == 1:
+            claim(owners[0][0], owners[0][1], i, 1)
+    rest = " ".join(w for w, taken in zip(words, used, strict=True) if not taken)
+    return list(found.values()), rest
 
 
 @router.post(

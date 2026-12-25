@@ -131,7 +131,7 @@ def test_the_card_query_is_covered_by_an_index(migrated: Engine) -> None:
     sql = str(query.compile(dialect=sqlite.dialect(), compile_kwargs={"literal_binds": True}))
     with Session(migrated) as session:
         plan = " ".join(row[-1] for row in session.execute(sa.text(f"EXPLAIN QUERY PLAN {sql}")))
-    assert "USING COVERING INDEX ix_faces_person_id_rejected_at_cluster_id" in plan, plan
+    assert "USING COVERING INDEX ix_faces_person_id_rejected_at_cluster_id_item_id" in plan, plan
 
 
 def test_naming_a_card_gives_it_and_its_faces_the_person(

@@ -231,11 +231,16 @@ class Face(Base):
     __table_args__ = (
         # An item's faces.
         sa.Index("ix_faces_item_id", "item_id"),
-        # A person's faces; the unassigned ones (null), which clustering reads; and
-        # the cluster cards, each cluster's faces still to label (no person, not
-        # rejected), counted and listed in cluster order.
+        # A person's faces, and the items they're in (the map's person chips); the
+        # unassigned ones (null), which clustering reads; and the cluster cards,
+        # each cluster's faces still to label (no person, not rejected), counted and
+        # listed in cluster order.
         sa.Index(
-            "ix_faces_person_id_rejected_at_cluster_id", "person_id", "rejected_at", "cluster_id"
+            "ix_faces_person_id_rejected_at_cluster_id_item_id",
+            "person_id",
+            "rejected_at",
+            "cluster_id",
+            "item_id",
         ),
     )
 

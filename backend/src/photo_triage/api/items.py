@@ -24,8 +24,9 @@ from starlette.responses import FileResponse, Response, StreamingResponse
 from starlette.types import Receive, Scope, Send
 
 from photo_triage.api.deps import DbSession, get_settings, get_similarity
+from photo_triage.api.faces import PersonRef
 from photo_triage.api.similarity import Similarity
-from photo_triage.db.models import Item, ItemStatus, MediaType, Quality, Tag
+from photo_triage.db.models import Face, Item, ItemStatus, MediaType, Person, Quality, Tag
 from photo_triage.flagging import QualityRules, Scores, judge
 from photo_triage.pipeline import viewing
 from photo_triage.pipeline.thumbnails import MAP_SIZE, Thumbnail, thumbnail_path
@@ -90,6 +91,8 @@ class ItemDetails(BaseModel):
     tags: list[str]
     """Its tags from every source, imported from the file, added by people or by the
     LLM: each once, alphabetically, ignoring case."""
+    people: list[PersonRef] = []
+    """The named people with a face in it, by name."""
     quality: "ItemQuality"
 
 
@@ -189,8 +192,26 @@ def details(
         file_size_bytes=item.file_size_bytes,
         damaged=item.damaged,
         tags=tags,
+        people=item_people(session, item_id),
         quality=item_quality(session, item, rules_in_force(session, settings)),
     )
+
+
+def item_people(session: Session, item_id: int) -> list[PersonRef]:
+    """The named people with a face in the item, not marked "not a face", by name."""
+    rows = session.execute(
+        sa.select(Person.id, Person.name)
+        .join(Face, Face.person_id == Person.id)
+        .where(
+            Face.item_id == item_id,
+            Face.rejected_at.is_(None),
+            Person.ignored.is_(False),
+            Person.name.is_not(None),
+        )
+        .distinct()
+        .order_by(sa.func.lower(Person.name), Person.id)
+    )
+    return [PersonRef(id=person_id, name=name) for person_id, name in rows if name is not None]
 
 
 class Neighbour(BaseModel):

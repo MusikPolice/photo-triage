@@ -90,6 +90,8 @@ describe("shown: the filter and search combined", () => {
   const search = highlight(LIBRARY, {
     query: "cats",
     floor: 0.24,
+    people: [],
+    text: "cats",
     matches: [
       { id: 14, score: 0.3 },
       { id: 12, score: 0.28 },

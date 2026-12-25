@@ -28,6 +28,8 @@ function results(ids: number[]): SearchResults {
   return {
     query: "cats",
     floor: 0.24,
+    people: [],
+    text: "cats",
     matches: ids.map((id, n) => ({ id, score: 0.3 - n / 100 })),
   };
 }

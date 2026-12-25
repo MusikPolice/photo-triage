@@ -111,6 +111,20 @@ class Similarity:
         active = _active(session, [int(ids[i]) for i in ranked])
         return [(int(ids[i]), float(scores[i])) for i in ranked if int(ids[i]) in active]
 
+    def scores(
+        self, session: Session, vector: NDArray[np.float32], item_ids: list[int]
+    ) -> list[tuple[int, float]]:
+        """Each of `item_ids` still active, with its similarity to `vector`, best
+        first, then by id. One with no vector yet scores lowest (-1)."""
+        ids, matrix = self._current(session)
+        active = _active(session, item_ids)
+        scored: list[tuple[int, float]] = []
+        for item_id in sorted(active):
+            row = int(np.searchsorted(ids, item_id))
+            embedded = row < len(ids) and ids[row] == item_id and matrix.shape[1] == len(vector)
+            scored.append((item_id, float(matrix[row] @ vector) if embedded else -1.0))
+        return sorted(scored, key=lambda pair: (-pair[1], pair[0]))
+
     def _current(self, session: Session) -> tuple[NDArray[np.int64], NDArray[np.float32]]:
         """The matrix, read again first if the worker has embedded since it was.
 

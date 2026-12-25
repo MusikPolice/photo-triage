@@ -16,6 +16,7 @@
     type ItemDetails,
     type Neighbours,
   } from "./lib/item";
+  import type { PersonRef } from "./lib/person-filter";
   import { trashItems } from "./lib/trash";
 
   interface Props {
@@ -25,9 +26,11 @@
     onClose: () => void;
     /** Called once the item has been moved to the trash. */
     onTrashed: (itemId: number) => void;
+    /** Shows a person's items on the map: their chip. */
+    onPerson?: (person: PersonRef) => void;
   }
 
-  const { itemId, onOpen, onClose, onTrashed }: Props = $props();
+  const { itemId, onOpen, onClose, onTrashed, onPerson = () => {} }: Props = $props();
 
   let trashing = $state(false);
   let trashFailure = $state<string | null>(null);
@@ -170,6 +173,24 @@
         <section class="flagged" aria-label="Flagged">
           <h3>Flagged for review</h3>
           <p>{flagged}</p>
+        </section>
+      {/if}
+      {#if item.people.length > 0}
+        <section class="who" aria-label="People">
+          <h3>People</h3>
+          <ul class="tags people">
+            {#each item.people as person (person.id)}
+              <li>
+                <button
+                  type="button"
+                  title={`Show ${person.name}'s photos on the map`}
+                  onclick={() => {
+                    onPerson(person);
+                  }}>{person.name}</button
+                >
+              </li>
+            {/each}
+          </ul>
         </section>
       {/if}
       <section class="similar" aria-label="Similar">
@@ -422,8 +443,13 @@
     list-style: none;
   }
 
-  .similar {
+  .similar,
+  .who {
     margin-bottom: 1.25rem;
+  }
+
+  .who h3 {
+    margin-top: 0;
   }
 
   .similar h3 {
@@ -472,6 +498,26 @@
     font-size: 0.8125rem;
     border: 1px solid var(--border);
     border-radius: 999px;
+  }
+
+  .people li {
+    padding: 0;
+  }
+
+  .people button {
+    padding: 0.125rem 0.625rem;
+    color: inherit;
+    font: inherit;
+    font-weight: 600;
+    background: none;
+    border: 0;
+    border-radius: 999px;
+    cursor: pointer;
+  }
+
+  .people button:hover,
+  .people button:focus-visible {
+    background: var(--header-bg);
   }
 
   /* Phones: the picture on top, the details below it. */
