@@ -12,7 +12,9 @@ folder (plan §4), and `item_frames` records when in the video each is.
 
 A run writes the new set into a staging folder, then swaps it in for the old one
 (`photo_triage.files.replace_derived`) in the transaction that replaces the rows,
-so an item never has frames from two runs. Reading is all it does to the video.
+so an item never has frames from two runs. Replacing the rows deletes the faces
+found on the old frames, but those with a person, which it detaches instead (#216,
+`photo_triage.pipeline.faces`). Reading is all it does to the video.
 """
 
 import logging
@@ -24,7 +26,7 @@ from pathlib import Path
 import sqlalchemy as sa
 from sqlalchemy.orm import Session, sessionmaker
 
-from photo_triage.db.models import Item, ItemFrame, Job, MediaType
+from photo_triage.db.models import Face, Item, ItemFrame, Job, MediaType
 from photo_triage.files import remove_derived, replace_derived
 from photo_triage.pipeline import video
 
@@ -121,6 +123,19 @@ def sample(
             if session.get(Item, item_id) is None:
                 return False
             replace_derived(derived_dir, staged, frames_dir(derived_dir, item_id))
+            # Faces with a person outlive the frames they were on (#216): detached
+            # here, they keep their person, box and embedding, and the next `faces`
+            # run gives each the new frame's face most like it. The rest go with
+            # their frames and are found again.
+            session.execute(
+                sa.update(Face)
+                .where(
+                    Face.item_id == item_id,
+                    Face.frame_id.is_not(None),
+                    Face.person_id.is_not(None),
+                )
+                .values(frame_id=None)
+            )
             session.execute(sa.delete(ItemFrame).where(ItemFrame.item_id == item_id))
             session.add_all(
                 ItemFrame(item_id=item_id, frame_index=index, timestamp_s=at_s)

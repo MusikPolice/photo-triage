@@ -247,7 +247,9 @@ export interface paths {
     };
     /**
      * Crop
-     * @description The face, `face_crops.CROP_PX` square, with a margin around it.
+     * @description The face, `face_crops.CROP_PX` square, with a margin around it. A video's
+     *     face on no frame (an imported region, or a named face whose frame was sampled
+     *     again and that no new face matched) is the video's thumbnail instead.
      */
     get: operations["crop_api_faces__face_id__crop_get"];
     put?: never;

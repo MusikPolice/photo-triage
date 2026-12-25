@@ -47,6 +47,7 @@ from photo_triage.db.models import (
 from photo_triage.pipeline import face_crops
 from photo_triage.pipeline.frames import frame_path
 from photo_triage.pipeline.regions import Box
+from photo_triage.pipeline.thumbnails import Thumbnail, thumbnail_path
 from photo_triage.settings import Settings
 
 router = APIRouter()
@@ -443,19 +444,26 @@ def crop(
     face_id: int,
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> Response:
-    """The face, `face_crops.CROP_PX` square, with a margin around it."""
+    """The face, `face_crops.CROP_PX` square, with a margin around it. A video's
+    face on no frame (an imported region, or a named face whose frame was sampled
+    again and that no new face matched) is the video's thumbnail instead."""
     face = session.get(Face, face_id)
     item = session.get(Item, face.item_id) if face is not None else None
     if face is None or item is None or item.status != ItemStatus.ACTIVE:
         raise HTTPException(404, "No such face")
-    source = _source(session, settings, face, item)
-    box = Box(face.bbox_x, face.bbox_y, face.bbox_w, face.bbox_h)
-    if not source.is_file():
-        raise HTTPException(404, "The face's picture is gone")
-    try:
-        path = face_crops.cached(settings.derived_dir, face.id, box, source)
-    except face_crops.CropError as e:
-        raise HTTPException(404, str(e)) from e
+    if item.media_type == MediaType.VIDEO and face.frame_id is None:
+        path = thumbnail_path(settings.derived_dir, item.id, Thumbnail.LARGE)
+        if not path.is_file():
+            raise HTTPException(404, "The video has no thumbnail")
+    else:
+        source = _source(session, settings, face, item)
+        box = Box(face.bbox_x, face.bbox_y, face.bbox_w, face.bbox_h)
+        if not source.is_file():
+            raise HTTPException(404, "The face's picture is gone")
+        try:
+            path = face_crops.cached(settings.derived_dir, face.id, box, source)
+        except face_crops.CropError as e:
+            raise HTTPException(404, str(e)) from e
     stat = path.stat()
     etag = f'"{stat.st_mtime_ns:x}-{stat.st_size:x}"'
     headers = {"Cache-Control": CACHE_CONTROL, "ETag": etag}
@@ -467,8 +475,6 @@ def crop(
 def _source(session: Session, settings: Settings, face: Face, item: Item) -> Path:
     """The picture the face was found in: the photo, or the video frame."""
     if item.media_type == MediaType.PHOTO or face.frame_id is None:
-        if item.media_type == MediaType.VIDEO:
-            raise HTTPException(404, "A video's face with no frame has no picture of its own")
         return settings.photo_dir / item.path
     frame = session.get(ItemFrame, face.frame_id)
     if frame is None:
