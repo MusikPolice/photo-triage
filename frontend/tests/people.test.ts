@@ -1,0 +1,137 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  afterMerge,
+  afterRemoving,
+  cropUrl,
+  existingPerson,
+  faceCount,
+  selectedOn,
+  suggestions,
+  toggledFace,
+  withoutCard,
+  type ClusterCard,
+  type FaceSelection,
+  type PersonSummary,
+} from "../src/lib/people";
+
+const PEOPLE: PersonSummary[] = [
+  { id: 1, name: "Sam Rivera", face_count: 40 },
+  { id: 2, name: "Alex Example", face_count: 3 },
+  { id: 3, name: "Rosa Sámano", face_count: 12 },
+  { id: 4, name: "Samira", face_count: 7 },
+  { id: 5, name: "Jean-Luc Sam", face_count: 1 },
+];
+
+function names(found: PersonSummary[]): string[] {
+  return found.map((person) => person.name);
+}
+
+describe("suggestions", () => {
+  it("offers names starting with what's typed first, then names with a word that does", () => {
+    expect(names(suggestions(PEOPLE, "sam"))).toEqual([
+      "Sam Rivera",
+      "Samira",
+      "Jean-Luc Sam",
+      "Rosa Sámano",
+    ]);
+  });
+
+  it("ignores case, accents and spaces around what's typed", () => {
+    expect(names(suggestions(PEOPLE, "  SAMA "))).toEqual(["Rosa Sámano"]);
+    expect(names(suggestions(PEOPLE, "luc"))).toEqual(["Jean-Luc Sam"]);
+  });
+
+  it("offers no one until something is typed, and at most the limit", () => {
+    expect(suggestions(PEOPLE, "")).toEqual([]);
+    expect(suggestions(PEOPLE, "   ")).toEqual([]);
+    expect(suggestions(PEOPLE, "s", 2)).toHaveLength(2);
+    expect(suggestions(PEOPLE, "zz")).toEqual([]);
+  });
+});
+
+describe("existingPerson", () => {
+  it("finds the person a name joins, ignoring case and spaces around it", () => {
+    expect(existingPerson(PEOPLE, " alex example ")?.id).toBe(2);
+    expect(existingPerson(PEOPLE, "Alex")).toBeUndefined();
+  });
+});
+
+const CARD: ClusterCard = { id: 7, size: 5, face_ids: [10, 11, 12, 13, 14] };
+
+describe("the face selection", () => {
+  it("toggles faces on each card on their own", () => {
+    let selection: FaceSelection = new Map();
+    selection = toggledFace(selection, 7, 12);
+    selection = toggledFace(selection, 7, 10);
+    selection = toggledFace(selection, 8, 20);
+    expect(selectedOn(selection, CARD)).toEqual([10, 12]); // in the card's order
+    expect(selectedOn(selection, { id: 8, face_ids: [20, 21] })).toEqual([20]);
+
+    selection = toggledFace(selection, 7, 12);
+    expect(selectedOn(selection, CARD)).toEqual([10]);
+  });
+
+  it("forgets a card once none of its faces is selected", () => {
+    let selection: FaceSelection = toggledFace(new Map(), 7, 10);
+    selection = toggledFace(selection, 7, 10);
+    expect(selection.has(7)).toBe(false);
+    expect(selectedOn(selection, CARD)).toEqual([]);
+  });
+
+  it("clears one card, leaving the others", () => {
+    const selection = toggledFace(toggledFace(new Map(), 7, 10), 8, 20);
+    const cleared = withoutCard(selection, 7);
+    expect([...cleared.keys()]).toEqual([8]);
+    expect(withoutCard(cleared, 7)).toBe(cleared);
+  });
+
+  it("doesn't change the selection it's given", () => {
+    const selection: FaceSelection = new Map([[7, new Set([10])]]);
+    toggledFace(selection, 7, 11);
+    withoutCard(selection, 7);
+    expect([...(selection.get(7) ?? [])]).toEqual([10]);
+  });
+});
+
+describe("the cards after an action", () => {
+  const cards: ClusterCard[] = [
+    { id: 1, size: 9, face_ids: [1, 2] },
+    { id: 2, size: 4, face_ids: [3, 4] },
+    { id: 3, size: 2, face_ids: [5, 6] },
+  ];
+
+  it("puts a merge where the first merged card was", () => {
+    const merged = { id: 2, size: 6, face_ids: [3, 4, 5] };
+    expect(afterMerge(cards, [3, 2], merged).map((c) => [c.id, c.size])).toEqual([
+      [1, 9],
+      [2, 6],
+    ]);
+  });
+
+  it("takes faces off a card, and puts a split's new card after it", () => {
+    const added = { id: 9, size: 1, face_ids: [3] };
+    const after = afterRemoving(cards, 2, [3], added);
+    expect(after.map((c) => [c.id, c.size, c.face_ids])).toEqual([
+      [1, 9, [1, 2]],
+      [2, 3, [4]],
+      [9, 1, [3]],
+      [3, 2, [5, 6]],
+    ]);
+  });
+
+  it("drops a card with no faces left", () => {
+    expect(afterRemoving(cards, 3, [5, 6]).map((c) => c.id)).toEqual([1, 2]);
+  });
+});
+
+describe("wording", () => {
+  it("counts faces", () => {
+    expect(faceCount(1)).toBe("1 face");
+    expect(faceCount(3)).toBe("3 faces");
+  });
+
+  it("names a crop's URL", () => {
+    expect(cropUrl(42)).toBe("/api/faces/42/crop");
+  });
+});
