@@ -191,12 +191,16 @@ class ItemFrame(Base):
 
 
 class Person(Base):
-    """Someone whose faces are named (plan §6.9)."""
+    """Someone whose faces are named (plan §6.9), or an ignored one: a stranger whose
+    faces are kept out of labelling, with no name, and never written to files."""
 
     __tablename__ = "people"
+    __table_args__ = (sa.CheckConstraint("name IS NOT NULL OR ignored", name="named_or_ignored"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    name: Mapped[str] = mapped_column(sa.String(255), unique=True)
+    name: Mapped[str | None] = mapped_column(sa.String(255), unique=True)
+    """Null only for an ignored person."""
+    ignored: Mapped[bool] = mapped_column(default=False, server_default=sa.false())
     created_at: Mapped[dt.datetime] = mapped_column(UTCDateTime)
     actor: Mapped[str] = mapped_column(sa.String(255))
 
@@ -210,6 +214,9 @@ class FaceCluster(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     person_id: Mapped[int | None] = mapped_column(sa.ForeignKey("people.id", ondelete="SET NULL"))
     created_at: Mapped[dt.datetime] = mapped_column(UTCDateTime)
+    actor: Mapped[str | None] = mapped_column(sa.String(255))
+    """Who last merged into it or split it from another, or null if only clustering
+    has. Clustering leaves a cluster someone has shaped as it is."""
 
 
 class Face(Base):
@@ -224,8 +231,12 @@ class Face(Base):
     __table_args__ = (
         # An item's faces.
         sa.Index("ix_faces_item_id", "item_id"),
-        # A person's faces, and the unassigned ones (null), which clustering reads.
-        sa.Index("ix_faces_person_id", "person_id"),
+        # A person's faces; the unassigned ones (null), which clustering reads; and
+        # the cluster cards, each cluster's faces still to label (no person, not
+        # rejected), counted and listed in cluster order.
+        sa.Index(
+            "ix_faces_person_id_rejected_at_cluster_id", "person_id", "rejected_at", "cluster_id"
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -256,6 +267,10 @@ class Face(Base):
     """How it got its person; null without one."""
     actor: Mapped[str | None] = mapped_column(sa.String(255))
     """Who assigned its person, when a person did."""
+    rejected_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime)
+    """When someone said it isn't a face. It's then hidden, never clustered or
+    recognised, and kept so the `faces` stage doesn't find it again."""
+    rejected_by: Mapped[str | None] = mapped_column(sa.String(255))
 
 
 class Embedding(Base):

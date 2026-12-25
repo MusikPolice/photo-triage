@@ -351,16 +351,18 @@ duplicate_groups
 duplicate_members
   group_id, item_id, rank
 
-people
-  id, name, created_at, actor
+people                             -- ignored: "ignore this person", a stranger with
+  id, name, ignored,               --   no name, kept out of labelling and files (§6.9)
+  created_at, actor
 
-face_clusters
-  id, person_id, created_at
+face_clusters                      -- actor: who merged or split it; clustering then
+  id, person_id, created_at, actor --   leaves it as it is
 
 faces
   id, item_id, frame_id (nullable), cluster_id, person_id,
   bbox_x, bbox_y, bbox_w, bbox_h (normalized), det_score,
-  embedding (blob), source (detected | imported), assigned_by (cluster | recognition | manual), actor
+  embedding (blob), source (detected | imported), assigned_by (cluster | recognition | manual), actor,
+  rejected_at, rejected_by         -- "not a face": hidden, and not found again
 
 tags
   item_id, tag, source (llm | user | imported), model, created_at, actor
