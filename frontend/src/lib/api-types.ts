@@ -98,6 +98,166 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/faces/clusters": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Clusters
+     * @description The cards: clusters with no person, largest first, then oldest first.
+     */
+    get: operations["clusters_api_faces_clusters_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/faces/clusters/merge": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Merge Clusters
+     * @description Merge the cards into the largest (the oldest, of equal ones).
+     */
+    post: operations["merge_clusters_api_faces_clusters_merge_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/faces/clusters/{cluster_id}/faces": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Cluster Faces
+     * @description A page of the card's faces still to label, best detected first.
+     */
+    get: operations["cluster_faces_api_faces_clusters__cluster_id__faces_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/faces/clusters/{cluster_id}/ignore": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Ignore Cluster
+     * @description Ignore this person: the card's faces go to a new ignored person.
+     */
+    post: operations["ignore_cluster_api_faces_clusters__cluster_id__ignore_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/faces/clusters/{cluster_id}/name": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Name Cluster
+     * @description Name the card: an existing person of that name (ignoring case), or a new one.
+     */
+    post: operations["name_cluster_api_faces_clusters__cluster_id__name_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/faces/reject": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Reject Faces
+     * @description Mark the faces "not a face": hidden, and never clustered or recognised.
+     */
+    post: operations["reject_faces_api_faces_reject_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/faces/split": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Split Faces
+     * @description Move the faces into a new cluster of their own.
+     */
+    post: operations["split_faces_api_faces_split_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/faces/{face_id}/crop": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Crop
+     * @description The face, `face_crops.CROP_PX` square, with a margin around it.
+     */
+    get: operations["crop_api_faces__face_id__crop_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/health": {
     parameters: {
       query?: never;
@@ -270,6 +430,27 @@ export interface paths {
      * @description The write log, newest first, optionally only writes with `status`.
      */
     get: operations["write_log_api_metadata_writes_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/people": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * People
+     * @description The named people, by name, with how many faces each has. `q` keeps those
+     *     whose name starts with it, ignoring case, for autocomplete.
+     */
+    get: operations["people_api_people_get"];
     put?: never;
     post?: never;
     delete?: never;
@@ -612,6 +793,31 @@ export interface components {
       stages: components["schemas"]["StageActivity"][];
       worker: components["schemas"]["WorkerActivity"];
     };
+    /** Assigned */
+    Assigned: {
+      /** Faces */
+      faces: number;
+      /** Name */
+      name: string | null;
+      /** Person Id */
+      person_id: number;
+    };
+    /** ClusterCard */
+    ClusterCard: {
+      /** Face Ids */
+      face_ids: number[];
+      /** Id */
+      id: number;
+      /** Size */
+      size: number;
+    };
+    /** ClusterPage */
+    ClusterPage: {
+      /** Clusters */
+      clusters: components["schemas"]["ClusterCard"][];
+      /** Total */
+      total: number;
+    };
     /**
      * CurrentItem
      * @description The item a stage's running job is working on.
@@ -790,6 +996,11 @@ export interface components {
       /** Width */
       width: number | null;
     };
+    /** MergeClusters */
+    MergeClusters: {
+      /** Cluster Ids */
+      cluster_ids: number[];
+    };
     /**
      * Moved
      * @description What a trash or restore request did, item by item.
@@ -799,6 +1010,11 @@ export interface components {
       moved: number[];
       /** Skipped */
       skipped: components["schemas"]["Skipped"][];
+    };
+    /** NameCluster */
+    NameCluster: {
+      /** Name */
+      name: string;
     };
     /** Neighbour */
     Neighbour: {
@@ -827,6 +1043,15 @@ export interface components {
     NextRequest: {
       /** Reviewer */
       reviewer: string;
+    };
+    /** PersonSummary */
+    PersonSummary: {
+      /** Face Count */
+      face_count: number;
+      /** Id */
+      id: number;
+      /** Name */
+      name: string;
     };
     /**
      * QualityAction
@@ -934,6 +1159,11 @@ export interface components {
       /** Reason */
       reason: string;
     };
+    /** Rejected */
+    Rejected: {
+      /** Faces */
+      faces: number;
+    };
     /** ReleaseRequest */
     ReleaseRequest: {
       /** Reviewer */
@@ -947,6 +1177,11 @@ export interface components {
       matches: components["schemas"]["Match"][];
       /** Query */
       query: string;
+    };
+    /** SelectedFaces */
+    SelectedFaces: {
+      /** Face Ids */
+      face_ids: number[];
     };
     /** Skipped */
     Skipped: {
@@ -1300,6 +1535,353 @@ export interface operations {
       };
     };
   };
+  clusters_api_faces_clusters_get: {
+    parameters: {
+      query?: {
+        offset?: number;
+        limit?: number;
+        faces?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ClusterPage"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  merge_clusters_api_faces_clusters_merge_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["MergeClusters"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ClusterCard"];
+        };
+      };
+      /** @description No such card */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description A card is named */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  cluster_faces_api_faces_clusters__cluster_id__faces_get: {
+    parameters: {
+      query?: {
+        offset?: number;
+        limit?: number;
+      };
+      header?: never;
+      path: {
+        cluster_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": number[];
+        };
+      };
+      /** @description No such card */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  ignore_cluster_api_faces_clusters__cluster_id__ignore_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        cluster_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Assigned"];
+        };
+      };
+      /** @description No such card */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Already named */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  name_cluster_api_faces_clusters__cluster_id__name_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        cluster_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["NameCluster"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Assigned"];
+        };
+      };
+      /** @description No such card */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Already named */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  reject_faces_api_faces_reject_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["SelectedFaces"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Rejected"];
+        };
+      };
+      /** @description No such face */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  split_faces_api_faces_split_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["SelectedFaces"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ClusterCard"];
+        };
+      };
+      /** @description No such face */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description A face has a person or isn't a face */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  crop_api_faces__face_id__crop_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        face_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The face, a JPEG */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "image/jpeg": unknown;
+        };
+      };
+      /** @description Unchanged since the copy the browser has */
+      304: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description No such face, or its picture is gone */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   health_api_health_get: {
     parameters: {
       query?: never;
@@ -1616,6 +2198,37 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["WriteLog"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  people_api_people_get: {
+    parameters: {
+      query?: {
+        q?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PersonSummary"][];
         };
       };
       /** @description Validation Error */

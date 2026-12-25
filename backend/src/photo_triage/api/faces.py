@@ -1,0 +1,423 @@
+"""Faces for labelling (plan §6.9 step 3): cluster cards, people, face crops, and the
+actions on them, each recording its actor (plan §10).
+
+- **Cards** are the clusters with no person, largest first, counting the faces in
+  them still to label: no person, not marked "not a face".
+- **Naming** a cluster gives it and its faces the person, new or existing, with
+  `assigned_by = cluster`.
+- **Merging** moves the faces of several cards into the largest, and **splitting**
+  moves selected faces into a new cluster. Either marks the clusters with the actor,
+  so clustering leaves them as they were shaped.
+- **"Not a face"** hides faces for good: the `faces` stage keeps them so it doesn't
+  find them again, and clustering and recognition skip them.
+- **"Ignore this person"** gives a cluster's faces to a new ignored person, with no
+  name: hidden from labelling, and matched to by recognition like anyone else, so
+  the stranger's new faces stay hidden. Ignored people aren't listed or written to
+  files.
+- **Crops** are cut from the original and cached (`photo_triage.pipeline.face_crops`).
+"""
+
+from pathlib import Path
+from typing import Annotated
+
+import sqlalchemy as sa
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, Field, StringConstraints
+from sqlalchemy.engine import CursorResult
+from sqlalchemy.orm import Session
+from starlette.responses import FileResponse, Response
+
+from photo_triage.api.deps import Actor, AppClock, DbSession, get_settings
+from photo_triage.db.models import (
+    Face,
+    FaceAssignment,
+    FaceCluster,
+    Item,
+    ItemFrame,
+    ItemStatus,
+    MediaType,
+    Person,
+)
+from photo_triage.pipeline import face_crops
+from photo_triage.pipeline.frames import frame_path
+from photo_triage.pipeline.regions import Box
+from photo_triage.settings import Settings
+
+router = APIRouter()
+
+CACHE_CONTROL = "private, no-cache"
+"""Kept by the browser, but checked with the server before each use."""
+CARD_FACES = 12
+"""Face ids on each card by default."""
+
+Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
+
+_TO_LABEL = (Face.person_id.is_(None), Face.rejected_at.is_(None))
+"""A face still to label: no person, and not marked "not a face"."""
+
+
+class ClusterCard(BaseModel):
+    id: int
+    size: int
+    """Faces in it still to label."""
+    face_ids: list[int]
+    """The first of them, best detected first."""
+
+
+class ClusterPage(BaseModel):
+    clusters: list[ClusterCard]
+    total: int
+    """Cards there are in all."""
+
+
+class PersonSummary(BaseModel):
+    id: int
+    name: str
+    face_count: int
+
+
+class NameCluster(BaseModel):
+    name: Name
+
+
+class MergeClusters(BaseModel):
+    cluster_ids: Annotated[list[int], Field(min_length=2)]
+
+
+class SelectedFaces(BaseModel):
+    face_ids: Annotated[list[int], Field(min_length=1)]
+
+
+class Assigned(BaseModel):
+    person_id: int
+    name: str | None
+    """None for an ignored person."""
+    faces: int
+    """Faces given the person."""
+
+
+class Rejected(BaseModel):
+    faces: int
+
+
+def _sizes() -> sa.Subquery:
+    """Each card's cluster id and its faces still to label."""
+    return (
+        sa.select(Face.cluster_id.label("id"), sa.func.count().label("size"))
+        .join(FaceCluster, FaceCluster.id == Face.cluster_id)
+        .where(FaceCluster.person_id.is_(None), *_TO_LABEL)
+        .group_by(Face.cluster_id)
+        .subquery()
+    )
+
+
+def _face_ids(session: Session, cluster_ids: list[int], per_cluster: int) -> dict[int, list[int]]:
+    """The first `per_cluster` faces still to label in each cluster, best first."""
+    ranked = (
+        sa.select(
+            Face.cluster_id,
+            Face.id,
+            sa.func.row_number()
+            .over(
+                partition_by=Face.cluster_id,
+                order_by=(sa.func.coalesce(Face.det_score, 0).desc(), Face.id),
+            )
+            .label("rank"),
+        )
+        .where(Face.cluster_id.in_(cluster_ids), *_TO_LABEL)
+        .subquery()
+    )
+    found: dict[int, list[int]] = {cluster_id: [] for cluster_id in cluster_ids}
+    rows = session.execute(
+        sa.select(ranked.c.cluster_id, ranked.c.id)
+        .where(ranked.c.rank <= per_cluster)
+        .order_by(ranked.c.cluster_id, ranked.c.rank)
+    )
+    for cluster_id, face_id in rows:
+        found[cluster_id].append(face_id)
+    return found
+
+
+@router.get("/faces/clusters")
+def clusters(
+    session: DbSession,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    faces: Annotated[int, Query(ge=0, le=100)] = CARD_FACES,
+) -> ClusterPage:
+    """The cards: clusters with no person, largest first, then oldest first."""
+    sizes = _sizes()
+    total = session.scalar(sa.select(sa.func.count()).select_from(sizes)) or 0
+    rows = session.execute(
+        sa.select(sizes.c.id, sizes.c.size)
+        .order_by(sizes.c.size.desc(), sizes.c.id)
+        .offset(offset)
+        .limit(limit)
+    ).all()
+    ids = _face_ids(session, [row.id for row in rows], faces) if rows and faces else {}
+    return ClusterPage(
+        clusters=[ClusterCard(id=r.id, size=r.size, face_ids=ids.get(r.id, [])) for r in rows],
+        total=total,
+    )
+
+
+@router.get("/faces/clusters/{cluster_id}/faces", responses={404: {"description": "No such card"}})
+def cluster_faces(
+    session: DbSession,
+    cluster_id: int,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+) -> list[int]:
+    """A page of the card's faces still to label, best detected first."""
+    _card(session, cluster_id)
+    return list(
+        session.scalars(
+            sa.select(Face.id)
+            .where(Face.cluster_id == cluster_id, *_TO_LABEL)
+            .order_by(sa.func.coalesce(Face.det_score, 0).desc(), Face.id)
+            .offset(offset)
+            .limit(limit)
+        )
+    )
+
+
+@router.get("/people")
+def people(
+    session: DbSession,
+    q: Annotated[str, Query(max_length=255)] = "",
+) -> list[PersonSummary]:
+    """The named people, by name, with how many faces each has. `q` keeps those
+    whose name starts with it, ignoring case, for autocomplete."""
+    counts = (
+        sa.select(Face.person_id, sa.func.count().label("faces"))
+        .where(Face.rejected_at.is_(None))
+        .group_by(Face.person_id)
+        .subquery()
+    )
+    query = (
+        sa.select(Person.id, Person.name, sa.func.coalesce(counts.c.faces, 0))
+        .outerjoin(counts, counts.c.person_id == Person.id)
+        .where(Person.ignored.is_(False), Person.name.is_not(None))
+        .order_by(sa.func.lower(Person.name), Person.id)
+    )
+    if prefix := q.strip():
+        escaped = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        query = query.where(Person.name.ilike(f"{escaped}%", escape="\\"))
+    return [
+        PersonSummary(id=person_id, name=name, face_count=count)
+        for person_id, name, count in session.execute(query)
+        if name is not None  # never, by the query
+    ]
+
+
+@router.post(
+    "/faces/clusters/{cluster_id}/name",
+    responses={404: {"description": "No such card"}, 409: {"description": "Already named"}},
+)
+def name_cluster(
+    session: DbSession, cluster_id: int, body: NameCluster, actor: Actor, clock: AppClock
+) -> Assigned:
+    """Name the card: an existing person of that name (ignoring case), or a new one."""
+    with session.begin():
+        cluster = _card(session, cluster_id)
+        person = session.scalar(
+            sa.select(Person).where(
+                sa.func.lower(Person.name) == body.name.lower(), Person.ignored.is_(False)
+            )
+        )
+        if person is None:
+            person = Person(name=body.name, created_at=clock(), actor=actor)
+            session.add(person)
+            session.flush()
+        faces = _assign(session, cluster, person, actor)
+        return Assigned(person_id=person.id, name=person.name, faces=faces)
+
+
+@router.post(
+    "/faces/clusters/{cluster_id}/ignore",
+    responses={404: {"description": "No such card"}, 409: {"description": "Already named"}},
+)
+def ignore_cluster(session: DbSession, cluster_id: int, actor: Actor, clock: AppClock) -> Assigned:
+    """Ignore this person: the card's faces go to a new ignored person."""
+    with session.begin():
+        cluster = _card(session, cluster_id)
+        person = Person(name=None, ignored=True, created_at=clock(), actor=actor)
+        session.add(person)
+        session.flush()
+        faces = _assign(session, cluster, person, actor)
+        return Assigned(person_id=person.id, name=None, faces=faces)
+
+
+@router.post(
+    "/faces/clusters/merge",
+    responses={404: {"description": "No such card"}, 409: {"description": "A card is named"}},
+)
+def merge_clusters(session: DbSession, body: MergeClusters, actor: Actor) -> ClusterCard:
+    """Merge the cards into the largest (the oldest, of equal ones)."""
+    ids = list(dict.fromkeys(body.cluster_ids))
+    if len(ids) < 2:
+        raise HTTPException(422, "Merging takes two cards or more")
+    with session.begin():
+        for cluster_id in ids:
+            _card(session, cluster_id)
+        counted = session.execute(
+            sa.select(Face.cluster_id, sa.func.count())
+            .where(Face.cluster_id.in_(ids), *_TO_LABEL)
+            .group_by(Face.cluster_id)
+        )
+        sizes: dict[int, int] = {cluster_id: n for cluster_id, n in counted if cluster_id}
+        target = min(ids, key=lambda c: (-sizes.get(c, 0), c))
+        others = [c for c in ids if c != target]
+        session.execute(
+            sa.update(Face).where(Face.cluster_id.in_(others), *_TO_LABEL).values(cluster_id=target)
+        )
+        _shaped(session, [target], actor)
+        _drop_if_empty(session, others)
+        size = sum(sizes.values())
+        [face_ids] = _face_ids(session, [target], CARD_FACES).values()
+        return ClusterCard(id=target, size=size, face_ids=face_ids)
+
+
+@router.post(
+    "/faces/split",
+    responses={
+        404: {"description": "No such face"},
+        409: {"description": "A face has a person or isn't a face"},
+    },
+)
+def split_faces(
+    session: DbSession, body: SelectedFaces, actor: Actor, clock: AppClock
+) -> ClusterCard:
+    """Move the faces into a new cluster of their own."""
+    with session.begin():
+        faces = _faces(session, body.face_ids)
+        if any(f.person_id is not None or f.rejected_at is not None for f in faces):
+            raise HTTPException(409, "Only faces still to label can be split out")
+        sources = sorted({f.cluster_id for f in faces if f.cluster_id is not None})
+        cluster = FaceCluster(created_at=clock(), actor=actor)
+        session.add(cluster)
+        session.flush()
+        for face in faces:
+            face.cluster_id = cluster.id
+        session.flush()
+        _shaped(session, sources, actor)
+        _drop_if_empty(session, sources)
+        [face_ids] = _face_ids(session, [cluster.id], CARD_FACES).values()
+        return ClusterCard(id=cluster.id, size=len(faces), face_ids=face_ids)
+
+
+@router.post("/faces/reject", responses={404: {"description": "No such face"}})
+def reject_faces(
+    session: DbSession, body: SelectedFaces, actor: Actor, clock: AppClock
+) -> Rejected:
+    """Mark the faces "not a face": hidden, and never clustered or recognised."""
+    with session.begin():
+        faces = _faces(session, body.face_ids)
+        sources = sorted({f.cluster_id for f in faces if f.cluster_id is not None})
+        now = clock()
+        for face in faces:
+            if face.rejected_at is None:
+                face.rejected_at, face.rejected_by = now, actor
+            face.cluster_id = face.person_id = face.assigned_by = face.actor = None
+        session.flush()
+        _drop_if_empty(session, sources)
+        return Rejected(faces=len(faces))
+
+
+@router.get(
+    "/faces/{face_id}/crop",
+    response_class=FileResponse,
+    responses={
+        200: {"content": {"image/jpeg": {}}, "description": "The face, a JPEG"},
+        304: {"description": "Unchanged since the copy the browser has"},
+        404: {"description": "No such face, or its picture is gone"},
+    },
+)
+def crop(
+    request: Request,
+    session: DbSession,
+    face_id: int,
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> Response:
+    """The face, `face_crops.CROP_PX` square, with a margin around it."""
+    face = session.get(Face, face_id)
+    item = session.get(Item, face.item_id) if face is not None else None
+    if face is None or item is None or item.status != ItemStatus.ACTIVE:
+        raise HTTPException(404, "No such face")
+    source = _source(session, settings, face, item)
+    box = Box(face.bbox_x, face.bbox_y, face.bbox_w, face.bbox_h)
+    if not source.is_file():
+        raise HTTPException(404, "The face's picture is gone")
+    try:
+        path = face_crops.cached(settings.derived_dir, face.id, box, source)
+    except face_crops.CropError as e:
+        raise HTTPException(404, str(e)) from e
+    stat = path.stat()
+    etag = f'"{stat.st_mtime_ns:x}-{stat.st_size:x}"'
+    headers = {"Cache-Control": CACHE_CONTROL, "ETag": etag}
+    if etag in request.headers.get("if-none-match", ""):
+        return Response(status_code=304, headers=headers)
+    return FileResponse(path, media_type="image/jpeg", headers=headers, stat_result=stat)
+
+
+def _source(session: Session, settings: Settings, face: Face, item: Item) -> Path:
+    """The picture the face was found in: the photo, or the video frame."""
+    if item.media_type == MediaType.PHOTO or face.frame_id is None:
+        if item.media_type == MediaType.VIDEO:
+            raise HTTPException(404, "A video's face with no frame has no picture of its own")
+        return settings.photo_dir / item.path
+    frame = session.get(ItemFrame, face.frame_id)
+    if frame is None:
+        raise HTTPException(404, "The face's frame is gone")
+    return frame_path(settings.derived_dir, item.id, frame.frame_index)
+
+
+def _card(session: Session, cluster_id: int) -> FaceCluster:
+    cluster = session.get(FaceCluster, cluster_id)
+    if cluster is None:
+        raise HTTPException(404, f"No cluster {cluster_id}")
+    if cluster.person_id is not None:
+        raise HTTPException(409, f"Cluster {cluster_id} is named already")
+    return cluster
+
+
+def _faces(session: Session, face_ids: list[int]) -> list[Face]:
+    ids = list(dict.fromkeys(face_ids))
+    faces = list(session.scalars(sa.select(Face).where(Face.id.in_(ids)).order_by(Face.id)))
+    if len(faces) != len(ids):
+        missing = sorted(set(ids) - {f.id for f in faces})
+        raise HTTPException(404, f"No face {', '.join(map(str, missing))}")
+    return faces
+
+
+def _assign(session: Session, cluster: FaceCluster, person: Person, actor: str) -> int:
+    """Give the cluster and its faces still to label the person. Returns how many."""
+    cluster.person_id = person.id
+    result: CursorResult[tuple[()]] = session.execute(  # pyright: ignore[reportAssignmentType]
+        sa.update(Face)
+        .where(Face.cluster_id == cluster.id, *_TO_LABEL)
+        .values(person_id=person.id, assigned_by=FaceAssignment.CLUSTER, actor=actor)
+    )
+    return result.rowcount
+
+
+def _shaped(session: Session, cluster_ids: list[int], actor: str) -> None:
+    """Mark the clusters as shaped by `actor`, so clustering leaves them."""
+    if cluster_ids:
+        session.execute(
+            sa.update(FaceCluster).where(FaceCluster.id.in_(cluster_ids)).values(actor=actor)
+        )
+
+
+def _drop_if_empty(session: Session, cluster_ids: list[int]) -> None:
+    """Delete those of the clusters with no person that no face is in any more."""
+    if not cluster_ids:
+        return
+    held = sa.select(Face.cluster_id).where(Face.cluster_id.in_(cluster_ids))
+    session.execute(
+        sa.delete(FaceCluster).where(
+            FaceCluster.id.in_(cluster_ids),
+            FaceCluster.person_id.is_(None),
+            FaceCluster.id.not_in(held),
+        )
+    )

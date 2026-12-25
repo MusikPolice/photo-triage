@@ -345,14 +345,19 @@ def _people(
 ) -> tuple[dict[str, int], bool]:
     """The person id of each of `names`, made if new, and whether any was made."""
     query = sa.select(Person.name, Person.id).where(Person.name.in_(names))
-    ids = {name: person_id for name, person_id in session.execute(query)}
+    ids: dict[str, int] = {}
+    for name, person_id in session.execute(query):
+        if name is not None:  # in `names`, so never
+            ids[name] = person_id
     new = [
         Person(name=name, created_at=now, actor=IMPORT_ACTOR) for name in names if name not in ids
     ]
     if new:
         session.add_all(new)
         session.flush()
-        ids.update((person.name, person.id) for person in new)
+        for person in new:
+            assert person.name is not None
+            ids[person.name] = person.id
     return ids, bool(new)
 
 

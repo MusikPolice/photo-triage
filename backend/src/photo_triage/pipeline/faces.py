@@ -8,9 +8,10 @@ side, in the original's pixels, or scoring under `FACE_DETECTION_THRESHOLD`, are
 dropped. Each face kept is embedded, and stored with its box as a share of the
 upright picture's width and height.
 
-A run replaces the item's detected faces that have no person. Imported faces, and
-faces with a person, stay, and a new face that overlaps one of them
-(`SAME_FACE_IOU`) is taken to be it and not stored again.
+A run replaces the item's detected faces that have no person. Imported faces,
+faces with a person, and faces someone said aren't faces stay, and a new face that
+overlaps one of them (`SAME_FACE_IOU`) is taken to be it and not stored again, so a
+rejected face isn't found again.
 
 Each imported face (a named region in the file, `photo_triage.pipeline.regions`)
 takes the embedding and score of the detected face in the photo it overlaps most
@@ -143,7 +144,11 @@ def _store(session: Session, item_id: int, found: list[Found]) -> bool:
     face it keeps. Returns whether any of them changed."""
     faces = session.scalars(sa.select(Face).where(Face.item_id == item_id).order_by(Face.id)).all()
     imported = [f for f in faces if f.source == FaceSource.IMPORTED]
-    replaced = [f for f in faces if f.source == FaceSource.DETECTED and f.person_id is None]
+    replaced = [
+        f
+        for f in faces
+        if f.source == FaceSource.DETECTED and f.person_id is None and f.rejected_at is None
+    ]
     staying = [f for f in faces if f not in replaced]
 
     in_photo = [f for f in found if f.frame_id is None]

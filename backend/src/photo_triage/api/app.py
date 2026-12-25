@@ -17,6 +17,7 @@ from photo_triage.api import (
     atlases,
     duplicates,
     events,
+    faces,
     health,
     items,
     map_points,
@@ -102,6 +103,7 @@ def create_app(
     app.include_router(tags.router, prefix="/api")
     app.include_router(metadata_writes.router, prefix="/api")
     app.include_router(duplicates.router, prefix="/api")
+    app.include_router(faces.router, prefix="/api")
     app.include_router(quality.router, prefix="/api")
     # Last, since it matches every path.
     if frontend_dir is not None:

@@ -18,7 +18,9 @@ HDBSCAN never makes all the faces one cluster, so if every unassigned face is on
 person's, they're clusters of one. With more than one person's faces left, as in any
 real library, that doesn't arise.
 
-Clusters with a person keep their faces, and so do the faces with a person. Each
+Clusters with a person keep their faces, and so do the faces with a person. So does
+a cluster someone has merged or split (it has an `actor`): clustering doesn't undo
+them. Faces marked "not a face" aren't clustered. Each
 new cluster keeps the id of the old one it shares the most faces with, so a
 clustering that finds the same groups changes nothing. Old clusters with no person
 that no group takes over are deleted. One holding a face with a person, named on
@@ -165,9 +167,15 @@ def cluster(sessions: sessionmaker[Session], min_cluster_size: int, now: dt.date
     """Cluster the faces with no person, keeping cluster ids where the faces are the
     same. Returns what it did."""
     with sessions() as session:
+        shaped = sa.select(FaceCluster.id).where(FaceCluster.actor.is_not(None))
         rows = session.execute(
             sa.select(Face.id, Face.cluster_id, Face.embedding)
-            .where(Face.person_id.is_(None), Face.embedding.is_not(None))
+            .where(
+                Face.person_id.is_(None),
+                Face.embedding.is_not(None),
+                Face.rejected_at.is_(None),
+                sa.or_(Face.cluster_id.is_(None), Face.cluster_id.not_in(shaped)),
+            )
             .order_by(Face.id)
         ).all()
     ids = [row.id for row in rows]
@@ -191,9 +199,11 @@ def _store(
 ) -> Clustering:
     """Put each of `groups` of face ids in a cluster: the open cluster it shares the
     most faces with, if no bigger share took it, or a new one. Open clusters have no
-    person, and no face with one. Those left over are deleted. `was` is each face's
-    cluster before."""
-    query = sa.select(FaceCluster.id).where(FaceCluster.person_id.is_(None))
+    person, no face with one, and no one has shaped them. Those left over are
+    deleted. `was` is each face's cluster before."""
+    query = sa.select(FaceCluster.id).where(
+        FaceCluster.person_id.is_(None), FaceCluster.actor.is_(None)
+    )
     holding = set(
         session.scalars(
             sa.select(Face.cluster_id)
