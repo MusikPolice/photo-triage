@@ -422,6 +422,7 @@ Environment variables, documented in `.env.example`:
 | `DUPLICATE_SIMILARITY_THRESHOLD` | `0.98` | CLIP cosine similarity for duplicate linking |
 | `FACE_MIN_SIZE` | `40` | Minimum face size in pixels |
 | `FACE_DETECTION_THRESHOLD` | `0.5` | Detection score below which a face is dropped (§6.9) |
+| `FACE_CLUSTER_MIN_SIZE` | `3` | Fewest faces that make a cluster; fewer are clusters of one (§6.9) |
 | `FACE_MATCH_THRESHOLD` | *(tbd)* | Recognition distance threshold |
 | `VIDEO_SAMPLE_FRAMES` | `5` | Frames sampled per video |
 | `THUMBNAIL_SIZE` | `400` | Long-edge thumbnail size |

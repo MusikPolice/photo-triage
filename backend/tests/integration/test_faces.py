@@ -98,7 +98,8 @@ def test_worker_once_finds_faces_in_every_supported_item(
             assert face.source == FaceSource.DETECTED
             assert face.det_score is not None and face.embedding is not None
             assert len(face.embedding) == 512 * 4
-            assert (face.person_id, face.cluster_id, face.assigned_by) == (None, None, None)
+            assert (face.person_id, face.assigned_by) == (None, None)
+            assert face.cluster_id is not None  # clustered once all were found
             assert 0 <= face.bbox_x <= 1 and 0 < face.bbox_w <= 1
         if item_id in videos:
             assert sorted(f.frame_id for f in found) == sorted(  # pyright: ignore[reportArgumentType]

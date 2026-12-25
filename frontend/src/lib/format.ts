@@ -19,6 +19,7 @@ const STAGE_NAMES: Record<Stage, string> = {
   clip: "CLIP",
   quality: "Quality",
   faces: "Faces",
+  face_clusters: "Face clustering",
   recognize: "Recognition",
   layout: "Layout re-fit",
   duplicates: "Duplicate grouping",

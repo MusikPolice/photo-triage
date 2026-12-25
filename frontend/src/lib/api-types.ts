@@ -969,6 +969,7 @@ export interface components {
       | "clip"
       | "quality"
       | "faces"
+      | "face_clusters"
       | "recognize"
       | "layout"
       | "duplicates"

@@ -1,0 +1,60 @@
+"""When the worker queues the `face_clusters` batch job (plan §6.9 step 2, §6.11).
+
+Clustering is due once the `faces` stage has nothing left to do, and an item's faces
+have changed since the last clustering, or there's been none. The worker checks
+after each `faces` job and each reconcile, so a library whose faces were found
+before clustering existed is clustered at the next start.
+
+A `faces` job still queued or running holds clustering back, so a backfill is
+clustered once at its end rather than after every item. One parked after failing
+doesn't.
+"""
+
+import sqlalchemy as sa
+from sqlalchemy.orm import Session
+
+from photo_triage.db.models import JOB_IS_OPEN, Job, JobStatus
+from photo_triage.worker.queue import JobQueue, Stage
+
+
+def due(session: Session) -> bool:
+    """Whether no `faces` job is open and one changed its output since the last
+    clustering, or there's been no clustering since one did."""
+    faces_open = session.scalar(
+        sa.select(sa.exists().where(Job.stage == Stage.FACES, sa.text(JOB_IS_OPEN)))
+    )
+    if faces_open:
+        return False
+    changed_at = session.scalar(
+        sa.select(sa.func.max(Job.output_changed_at)).where(
+            Job.stage == Stage.FACES, Job.status == JobStatus.DONE
+        )
+    )
+    clustered_at = session.scalar(
+        sa.select(sa.func.max(Job.finished_at)).where(
+            Job.stage == Stage.FACE_CLUSTERS, Job.status == JobStatus.DONE
+        )
+    )
+    return changed_at is not None and (clustered_at is None or clustered_at < changed_at)
+
+
+def waiting(session: Session) -> bool:
+    """Whether a clustering is queued already, or has failed too often and is parked."""
+    return bool(
+        session.scalar(
+            sa.select(
+                sa.exists().where(
+                    Job.stage == Stage.FACE_CLUSTERS,
+                    sa.or_(sa.text(JOB_IS_OPEN), Job.status == JobStatus.PARKED),
+                )
+            )
+        )
+    )
+
+
+def queue_if_due(session: Session, queue: JobQueue) -> bool:
+    """Queue a clustering if one is due and none is waiting. Returns whether it did."""
+    if waiting(session) or not due(session):
+        return False
+    queue.enqueue(session, Stage.FACE_CLUSTERS)
+    return True

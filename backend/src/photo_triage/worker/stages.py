@@ -325,6 +325,12 @@ def build_runners(
             sessions, settings.clip_model, settings.duplicate_similarity_threshold, rules, clock()
         )
 
+    def run_face_clusters(job: Job) -> bool:
+        # Here, not at the top: it imports scikit-learn.
+        from photo_triage.pipeline import face_clusters
+
+        return face_clusters.cluster(sessions, settings.face_cluster_min_size, clock()).changed
+
     def run_purge(job: Job) -> None:
         result = purge.purge(
             sessions,
@@ -359,6 +365,7 @@ def build_runners(
         Stage.LAYOUT: run_layout,
         Stage.ATLASES: run_atlases,
         Stage.DUPLICATES: run_duplicates,
+        Stage.FACE_CLUSTERS: run_face_clusters,
         Stage.PURGE: run_purge,
     }
     if settings.worker_noop_stage:
