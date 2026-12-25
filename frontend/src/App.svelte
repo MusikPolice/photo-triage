@@ -2,6 +2,7 @@
   import Activity from "./Activity.svelte";
   import Duplicates from "./Duplicates.svelte";
   import Home from "./Home.svelte";
+  import People from "./People.svelte";
   import Quality from "./Quality.svelte";
   import StatusIndicator from "./StatusIndicator.svelte";
   import Trash from "./Trash.svelte";
@@ -81,6 +82,9 @@
       href={ROUTE_HREF.duplicates}
       aria-current={route === "duplicates" ? "page" : undefined}>Duplicates</a
     >
+    <a class="link" href={ROUTE_HREF.people} aria-current={route === "people" ? "page" : undefined}
+      >People</a
+    >
     <a
       class="link"
       href={ROUTE_HREF.quality}
@@ -101,6 +105,8 @@
     <Activity {feed} />
   {:else if route === "duplicates"}
     <Duplicates />
+  {:else if route === "people"}
+    <People />
   {:else if route === "quality"}
     <Quality />
   {:else if route === "trash"}
