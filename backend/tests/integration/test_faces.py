@@ -81,9 +81,14 @@ def test_worker_once_finds_faces_in_every_supported_item(
         )
         frames = {frame.id: frame.item_id for frame in session.scalars(sa.select(ItemFrame))}
         videos = set(session.scalars(sa.select(Item.id).where(Item.media_type == MediaType.VIDEO)))
+        named = session.scalar(sa.select(Item.id).where(Item.path == "metadata/face-region.jpg"))
     assert len(active) == SUPPORTED
     assert done == active
     faces = _faces(migrated)
+    # One fixture names a face in its metadata, away from where the fake finds one.
+    imported = [f for f in faces[named] if f.source == FaceSource.IMPORTED]
+    assert len(imported) == 1 and imported[0].embedding is None
+    faces[named] = [f for f in faces[named] if f not in imported]
     # The fake finds one face in each photo and in each of a video's frames.
     assert set(faces) == active
     for item_id, found in faces.items():
@@ -119,7 +124,9 @@ def test_faces_under_the_minimum_size_are_dropped(
     pipeline.configure(settings.model_copy(update={"face_min_size": 2000}))
     pipeline.run()
     assert len(pipeline.jobs(Stage.FACES)) == SUPPORTED
-    assert _faces(pipeline.engine) == {}
+    # Only the face a fixture names in its metadata, which isn't detected.
+    faces = [f for fs in _faces(pipeline.engine).values() for f in fs]
+    assert [f.source for f in faces] == [FaceSource.IMPORTED]
 
 
 def test_looking_again_at_the_same_pictures_changes_nothing(

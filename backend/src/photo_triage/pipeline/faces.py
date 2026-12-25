@@ -9,9 +9,17 @@ dropped. Each face kept is embedded, and stored with its box as a share of the
 upright picture's width and height.
 
 A run replaces the item's detected faces that have no person. Imported faces, and
-faces with a person, stay as they are, and a new face that overlaps one of them
-(`SAME_FACE_IOU`) is taken to be it and not stored again. A run that finds the
-same faces as the last reports the output unchanged, and leaves their rows alone.
+faces with a person, stay, and a new face that overlaps one of them
+(`SAME_FACE_IOU`) is taken to be it and not stored again.
+
+Each imported face (a named region in the file, `photo_triage.pipeline.regions`)
+takes the embedding and score of the detected face in the photo it overlaps most
+(`regions.matches`), and keeps its own box, the one the file has. One with no face
+under it has no embedding, so it's shown and written back but not recognised from.
+A video's regions belong to no frame, so they're matched to none.
+
+A run that finds the same faces as the last reports the output unchanged, and
+leaves their rows alone.
 
 Reading is all it does to the file.
 """
@@ -32,36 +40,17 @@ from photo_triage.ml.faces import DetectedFace, FaceModel, Picture
 from photo_triage.pipeline.embed import to_blob
 from photo_triage.pipeline.frames import frame_path
 from photo_triage.pipeline.pictures import decode
+from photo_triage.pipeline.regions import SAME_FACE_IOU, Box, matches
 
 logger = logging.getLogger(__name__)
 
 pillow_heif.register_heif_opener()  # pyright: ignore[reportUnknownMemberType]
 
 DECODE_LEAST_PX = 1280
-SAME_FACE_IOU = 0.5
-"""Boxes that overlap by at least this much (intersection over union) are one face."""
 
 
 class FacesError(Exception):
     """The pictures to look for faces in can't be read."""
-
-
-@dataclass(frozen=True)
-class Box:
-    """A share of the picture's width and height, from its top left."""
-
-    x: float
-    y: float
-    w: float
-    h: float
-
-    def iou(self, other: "Box") -> float:
-        """Their intersection over their union, 0 to 1."""
-        w = max(0.0, min(self.x + self.w, other.x + other.w) - max(self.x, other.x))
-        h = max(0.0, min(self.y + self.h, other.y + other.h) - max(self.y, other.y))
-        both = w * h
-        either = self.w * self.h + other.w * other.h - both
-        return both / either if either > 0 else 0.0
 
 
 @dataclass(frozen=True)
@@ -149,11 +138,24 @@ def detect(
 
 
 def _store(session: Session, item_id: int, found: list[Found]) -> bool:
-    """Replace the item's detected faces with no person by those of `found` that
-    aren't already a face it keeps. Returns whether they changed."""
+    """Give the item's imported faces the embeddings of those of `found` they match,
+    and replace its detected faces with no person by the rest that aren't already a
+    face it keeps. Returns whether any of them changed."""
     faces = session.scalars(sa.select(Face).where(Face.item_id == item_id).order_by(Face.id)).all()
+    imported = [f for f in faces if f.source == FaceSource.IMPORTED]
     replaced = [f for f in faces if f.source == FaceSource.DETECTED and f.person_id is None]
     staying = [f for f in faces if f not in replaced]
+
+    in_photo = [f for f in found if f.frame_id is None]
+    matched = matches([_box(f) for f in imported], [f.box for f in in_photo])
+    seeded = False
+    for r, face in enumerate(imported):
+        match = in_photo[matched[r]] if r in matched else None
+        score, embedding = (match.score, match.embedding) if match else (None, None)
+        if (face.det_score, face.embedding) != (score, embedding):
+            face.det_score, face.embedding = score, embedding
+            seeded = True
+
     new = [
         f
         for f in found
@@ -162,7 +164,7 @@ def _store(session: Session, item_id: int, found: list[Found]) -> bool:
         )
     ]
     if [_found(f) for f in replaced] == new:
-        return False
+        return seeded
     for face in replaced:
         session.delete(face)
     session.add_all(
