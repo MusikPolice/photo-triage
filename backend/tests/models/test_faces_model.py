@@ -1,6 +1,7 @@
 """InsightFace on the face fixtures (dev-environment §6, model tier): the `faces`
 stage finds the faces each photo has, drops the background face under
-`FACE_MIN_SIZE`, and a person's faces are nearer each other than anyone else's.
+`FACE_MIN_SIZE`, and a person's faces are nearer each other than anyone else's, so
+clustering puts each person's in one cluster.
 
 Needs the bootstrap's `buffalo_l` pack in `~/.cache/photo-triage/models`. `just
 test-models`. Skips without it.
@@ -13,6 +14,7 @@ import pytest
 from numpy.typing import NDArray
 
 from photo_triage.ml.faces import DETECTOR_FILE, InsightFaces, pack_dir
+from photo_triage.pipeline.face_clusters import labels
 from photo_triage.pipeline.faces import kept, open_upright
 from photo_triage.settings import DEFAULT_MODELS_DIR, Settings
 
@@ -101,3 +103,24 @@ def test_the_pair_matches_each_of_them(found: dict[str, NDArray[np.float32]]) ->
 def test_vectors_have_length_one(found: dict[str, NDArray[np.float32]]) -> None:
     for name, vectors in found.items():
         assert np.allclose(np.linalg.norm(vectors, axis=1), 1.0, atol=1e-5), name
+
+
+def test_each_persons_faces_land_in_one_cluster(found: dict[str, NDArray[np.float32]]) -> None:
+    names = [(name, i) for name, v in found.items() for i in range(len(v))]
+    vectors = np.concatenate(list(found.values())).astype(np.float32)
+    clusters = labels(vectors, DEFAULTS.face_cluster_min_size)
+    by_cluster: dict[int, set[str]] = {}
+    for (name, i), cluster_id in zip(names, clusters.tolist(), strict=True):
+        # The pair's left face is Wilmore's, the right Williams's.
+        person = ("wilmore", "williams")[i] if name == "wilmore-williams-2024" else name
+        by_cluster.setdefault(cluster_id, set()).add(person.split("-")[0])
+    clusters_of = {
+        person: [c for c, people in by_cluster.items() if person in people] for person in PEOPLE
+    }
+    # The profile, too far turned to be like the rest, is a cluster of its own.
+    profile = clusters[names.index((PROFILE, 0))]
+    for person, ids in clusters_of.items():
+        mine = [c for c in ids if not (person == "wilmore" and c == profile)]
+        assert len(mine) == 1, person
+        assert by_cluster[mine[0]] == {person}, person
+    assert by_cluster[clusters[names.index(("background-face", 0))]] == {"background"}
