@@ -8,7 +8,8 @@ import pytest
 from PIL import Image
 
 from photo_triage.ml.faces import DetectedFace, FakeFaces, Picture
-from photo_triage.pipeline.faces import Box, kept, normalised, open_upright
+from photo_triage.pipeline.faces import kept, normalised, open_upright
+from photo_triage.pipeline.regions import Box
 
 
 def _face(width: float, height: float, score: float = 0.9) -> DetectedFace:

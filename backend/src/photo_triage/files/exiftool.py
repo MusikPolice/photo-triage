@@ -44,8 +44,9 @@ class MetadataReader(Protocol):
     def read(self, path: Path, tags: Sequence[str]) -> dict[str, Any]:
         """The tags of `path` that exiftool finds among `tags` (e.g. `IPTC:Keywords`),
         keyed `Family0:Family1:Name` as exiftool's `-G0:1` names them, or
-        `Family0:Name` when the two are the same, with duplicates kept (`-a`) and
-        numeric values (`-n`). Raises `MetadataError` if it can't be read."""
+        `Family0:Name` when the two are the same, with duplicates kept (`-a`),
+        numeric values (`-n`) and structures whole (`-struct`, a dict). Raises
+        `MetadataError` if it can't be read."""
         ...
 
 
@@ -87,7 +88,9 @@ class ExifTool:
         return process.pid if process is not None and process.poll() is None else None
 
     def read(self, path: Path, tags: Sequence[str]) -> dict[str, Any]:
-        args = ["-json", "-G0:1", "-a", "-n", "-charset", "filename=utf8"]
+        # -struct gives a structure (an MWG region list) whole, not flattened into
+        # one list per field, which can't be paired up again when a field is missing.
+        args = ["-json", "-struct", "-G0:1", "-a", "-n", "-charset", "filename=utf8"]
         args += [f"-{tag}" for tag in tags]
         args.append(_name(path))
         with self._lock:

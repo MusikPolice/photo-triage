@@ -78,7 +78,9 @@ def item_stages(settings: Settings) -> Mapping[str, ItemStage]:
         # 2: records the orientation.
         # 3: dates undated files from their elodie filename or folder (#102).
         # 4: reads the reviewed marker (#156).
-        Stage.METADATA_READ: ItemStage(code_version=4, upstream=(Stage.SCAN,)),
+        # 5: imports people and named face regions (#202). Each file with any reports
+        # a change, so its faces stage runs again and matches them.
+        Stage.METADATA_READ: ItemStage(code_version=5, upstream=(Stage.SCAN,)),
         # 2: times end where the last frame starts, for clips under a second (#96).
         Stage.FRAMES: ItemStage(
             code_version=2,

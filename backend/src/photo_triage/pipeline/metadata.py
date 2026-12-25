@@ -20,6 +20,12 @@
 - **Keywords** in `IPTC:Keywords`, `XMP-dc:Subject` and `QuickTime:Keywords`, kept
   as `tags` with `source=imported`, once each. Each read replaces the item's
   imported tags with what the file has now.
+- **People and face regions**: the names in `XMP-iptcExt:PersonInImage` and the
+  named MWG face regions (`photo_triage.pipeline.regions`). Each name becomes a
+  person if there isn't one, and each region an imported face with that person
+  and no embedding, which the `faces` stage gives it from the detected face it
+  matches. Each read replaces the item's imported faces if the regions changed,
+  and leaves them, embeddings and all, if not.
 
 It's an item stage of its own, after `scan`, so its version can change without the
 files being hashed again. Every scan queues it, since a scan runs only when the walk
@@ -41,8 +47,19 @@ import sqlalchemy as sa
 from PIL import Image
 from sqlalchemy.orm import Session, sessionmaker
 
-from photo_triage.db.models import Item, Job, MediaType, Tag, TagSource
+from photo_triage.db.models import (
+    Face,
+    FaceAssignment,
+    FaceSource,
+    Item,
+    Job,
+    MediaType,
+    Person,
+    Tag,
+    TagSource,
+)
 from photo_triage.files import MetadataError, MetadataReader
+from photo_triage.pipeline import regions as face_regions
 from photo_triage.pipeline import video
 
 logger = logging.getLogger(__name__)
@@ -64,6 +81,8 @@ PHOTO_DATE_TAGS = (
 `ModifyDate` is when a program last saved the file, so it isn't used."""
 VIDEO_LOCAL_DATE_TAG = "Keys:CreationDate"
 VIDEO_UTC_DATE_TAG = "QuickTime:CreateDate"
+IMPORT_ACTOR = "import"
+"""The actor recorded for a person first named in a file's metadata."""
 
 _ORIENTATION = 0x0112
 _SIDEWAYS = frozenset({5, 6, 7, 8})
@@ -99,6 +118,10 @@ class FileMetadata:
     taken_at_local: dt.datetime
     keywords: tuple[str, ...]
     reviewed: tuple[str, ...] = ()
+    regions: tuple[face_regions.Region, ...] = ()
+    """Named faces, in the upright picture."""
+    people: tuple[str, ...] = ()
+    """Everyone named, in `PersonInImage` or a region."""
 
 
 def read(
@@ -109,7 +132,8 @@ def read(
     date_tags = (
         PHOTO_DATE_TAGS if kind == MediaType.PHOTO else (VIDEO_LOCAL_DATE_TAG, VIDEO_UTC_DATE_TAG)
     )
-    tags = reader.read(path, [*date_tags, *KEYWORD_TAGS, REVIEWED_TAG])
+    face_tags = (face_regions.REGION_TAG, face_regions.PEOPLE_TAG)
+    tags = reader.read(path, [*date_tags, *KEYWORD_TAGS, REVIEWED_TAG, *face_tags])
     if kind == MediaType.PHOTO:
         width, height, orientation = _photo_size(path)
         duration_s = None
@@ -120,6 +144,7 @@ def read(
             raise MetadataError(str(e)) from e
         width, height, duration_s = found.width, found.height, found.duration_s
         orientation = None
+    named = face_regions.named_regions(values(tags, face_regions.REGION_TAG), orientation)
     return FileMetadata(
         width=width,
         height=height,
@@ -128,6 +153,8 @@ def read(
         taken_at_local=taken_at_local(tags, kind, zone, mtime_ns, path),
         keywords=keywords(tags),
         reviewed=reviewed_kinds(tags),
+        regions=named,
+        people=face_regions.people(values(tags, face_regions.PEOPLE_TAG), named),
     )
 
 
@@ -224,8 +251,8 @@ def record(
     zone: ZoneInfo,
     now: dt.datetime,
 ) -> bool:
-    """Read the metadata of `job`'s item and record it, replacing its imported tags.
-    Returns whether anything recorded changed. Raises `MetadataError` if the file
+    """Read the metadata of `job`'s item and record it, replacing its imported tags
+    and faces. Returns whether anything recorded changed. Raises `MetadataError` if the file
     can't be read, so the job is retried and then parked."""
     assert job.item_id is not None
     with sessions() as session:
@@ -257,7 +284,8 @@ def record(
         changed = any(getattr(item, name) != value for name, value in fields.items())
         for name, value in fields.items():
             setattr(item, name, value)
-        return _replace_imported_tags(session, item.id, found.keywords, now) or changed
+        changed = _replace_imported_tags(session, item.id, found.keywords, now) or changed
+        return _replace_imported_faces(session, item.id, found, now) or changed
 
 
 def _replace_imported_tags(
@@ -276,6 +304,56 @@ def _replace_imported_tags(
         if keyword not in have
     )
     return have != want
+
+
+def _replace_imported_faces(
+    session: Session, item_id: int, found: FileMetadata, now: dt.datetime
+) -> bool:
+    """Make the people `found` names, and the item's imported faces its regions. If
+    the regions are the faces it has, they're left as they are. Returns whether
+    anything was added or removed."""
+    ids, added = _people(session, found.people, now)
+    faces = session.scalars(
+        sa.select(Face)
+        .where(Face.item_id == item_id, Face.source == FaceSource.IMPORTED)
+        .order_by(Face.id)
+    ).all()
+    have = [(f.person_id, f.bbox_x, f.bbox_y, f.bbox_w, f.bbox_h) for f in faces]
+    want = [(ids[r.name], r.box.x, r.box.y, r.box.w, r.box.h) for r in found.regions]
+    if sorted(have, key=repr) == sorted(want, key=repr):
+        return added
+    for face in faces:
+        session.delete(face)
+    session.add_all(
+        Face(
+            item_id=item_id,
+            person_id=ids[region.name],
+            bbox_x=region.box.x,
+            bbox_y=region.box.y,
+            bbox_w=region.box.w,
+            bbox_h=region.box.h,
+            source=FaceSource.IMPORTED,
+            assigned_by=FaceAssignment.MANUAL,
+        )
+        for region in found.regions
+    )
+    return True
+
+
+def _people(
+    session: Session, names: Sequence[str], now: dt.datetime
+) -> tuple[dict[str, int], bool]:
+    """The person id of each of `names`, made if new, and whether any was made."""
+    query = sa.select(Person.name, Person.id).where(Person.name.in_(names))
+    ids = {name: person_id for name, person_id in session.execute(query)}
+    new = [
+        Person(name=name, created_at=now, actor=IMPORT_ACTOR) for name in names if name not in ids
+    ]
+    if new:
+        session.add_all(new)
+        session.flush()
+        ids.update((person.name, person.id) for person in new)
+    return ids, bool(new)
 
 
 def values(tags: Mapping[str, Any], spec: str) -> list[Any]:
