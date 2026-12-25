@@ -6,6 +6,10 @@ through the worker's own `main`:
   folder's, are as they were.
 - **Pixel preservation:** with it on, every file's content hash (its decoded pixels,
   or a video's media streams) and exact mtime are unchanged by the writes.
+
+Every write sets tags, the reviewed marker and people, and a photo's also a named
+face region (#208). Labelling faces through the API with writes off changes no file
+either.
 """
 
 from pathlib import Path
@@ -14,9 +18,11 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
+from starlette.testclient import TestClient
 from test_no_escape import differences, outside, snapshot
 
-from photo_triage.db.models import Item, MetadataWrite, WriteStatus
+from photo_triage.api.app import create_app
+from photo_triage.db.models import Face, Item, MediaType, MetadataWrite, WriteStatus
 from photo_triage.ml import FakeClip
 from photo_triage.ml.faces import FakeFaces
 from photo_triage.pipeline import identity, writeback
@@ -27,6 +33,11 @@ from photo_triage.worker.clock import utc_now
 from photo_triage.worker.queue import JobQueue
 
 TAGS = ["dog", "crème", "Ada Lovelace"]
+PEOPLE = ["Ada Lovelace", "O'Brien, Jr. {x}"]
+REGIONS = [
+    {"name": "Ada Lovelace", "x": 0.5, "y": 0.4, "w": 0.2, "h": 0.3},
+    {"name": "O'Brien, Jr. {x}", "x": 0.2, "y": 0.3, "w": 0.1, "h": 0.15},
+]
 
 
 @pytest.fixture
@@ -43,14 +54,14 @@ def processed(
     with Session(migrated, expire_on_commit=False) as session, session.begin():
         items = list(session.scalars(sa.select(Item)))
         for item in items:
-            writeback.queue_write(
-                session,
-                queue,
-                item.id,
-                {Field.TAGS: TAGS, Field.REVIEWED: ["duplicates"]},
-                actor="safety",
-                now=utc_now(),
-            )
+            fields: dict[Field, list[object]] = {
+                Field.TAGS: list(TAGS),
+                Field.REVIEWED: ["duplicates"],
+                Field.PEOPLE: list(PEOPLE),
+            }
+            if item.media_type == MediaType.PHOTO:
+                fields[Field.REGIONS] = list(REGIONS)
+            writeback.queue_write(session, queue, item.id, fields, actor="safety", now=utc_now())
     assert len(items) == 44  # every tier-1 file but the PNG and faces/SOURCES.md
     return items
 
@@ -97,3 +108,36 @@ def test_writes_keep_every_file_s_pixels_and_mtime(
         assert content[0] == item.content_hash
     for item in processed:
         assert (settings.photo_dir / item.path).stat().st_mtime_ns == mtimes[item.id], item.path
+
+
+def test_labelling_faces_with_writes_off_changes_no_file(
+    migrated: Engine,
+    settings: Settings,
+    library: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings.trash_dir.mkdir()
+    for name in ("PHOTO_DIR", "TRASH_DIR", "DATA_DIR", "MODELS_DIR"):
+        monkeypatch.setenv(name, str(getattr(settings, name.lower())))
+    assert main(["scan"]) == 0
+    assert main(["--once"], clip=FakeClip(), faces=FakeFaces()) == 0
+    before = snapshot(tmp_path)
+
+    # Name every card, and mark one named face "not a face".
+    client = TestClient(create_app(settings))
+    cards = client.get("/api/faces/clusters", params={"limit": 200}).json()["clusters"]
+    assert len(cards) > 10
+    for n, card in enumerate(cards):
+        response = client.post(f"/api/faces/clusters/{card['id']}/name", json={"name": f"P{n}"})
+        assert response.status_code == 200, response.text
+    with Session(migrated) as session:
+        named = session.scalars(sa.select(Face.id).where(Face.person_id.is_not(None))).first()
+    assert client.post("/api/faces/reject", json={"face_ids": [named]}).status_code == 200
+    assert main(["--once"], clip=FakeClip(), faces=FakeFaces()) == 0
+
+    after = snapshot(tmp_path)
+    data = settings.data_dir.relative_to(tmp_path)
+    assert outside(differences(before, after), data) == set()
+    statuses = set(_statuses(migrated))
+    assert statuses == {WriteStatus.DRY_RUN}

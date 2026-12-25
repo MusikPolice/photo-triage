@@ -19,6 +19,9 @@ actions on them, each recording its actor (plan §10).
   light: the active items with a face of each person asked for (plan §6.4
   "Filters"). Search finds people's names in its query with `people_in_query`
   (plan §6.5 step 1).
+
+Naming a card, and marking a named face "not a face", queue a write of each changed
+file's people, face regions and keywords (`photo_triage.pipeline.people_writes`).
 """
 
 import re
@@ -46,8 +49,10 @@ from photo_triage.db.models import (
 )
 from photo_triage.pipeline import face_crops
 from photo_triage.pipeline.frames import frame_path
+from photo_triage.pipeline.people_writes import queue_people_writes
 from photo_triage.pipeline.regions import Box
 from photo_triage.settings import Settings
+from photo_triage.worker.queue import JobQueue
 
 router = APIRouter()
 
@@ -333,7 +338,9 @@ def name_cluster(
             person = Person(name=body.name, created_at=clock(), actor=actor)
             session.add(person)
             session.flush()
+        items = _items_to_label(session, cluster.id)
         faces = _assign(session, cluster, person, actor)
+        queue_people_writes(session, JobQueue(clock), items, actor=actor, now=clock())
         return Assigned(person_id=person.id, name=person.name, faces=faces)
 
 
@@ -418,6 +425,17 @@ def reject_faces(
     with session.begin():
         faces = _faces(session, body.face_ids)
         sources = sorted({f.cluster_id for f in faces if f.cluster_id is not None})
+        named = [f for f in faces if f.person_id is not None]
+        people = {
+            person.id: person.name
+            for person in session.scalars(
+                sa.select(Person).where(Person.id.in_({f.person_id for f in named}))
+            )
+        }
+        dropped: dict[int, set[str]] = {}
+        for face in named:
+            if (name := people.get(face.person_id)) is not None:  # pyright: ignore[reportArgumentType]
+                dropped.setdefault(face.item_id, set()).add(name)
         now = clock()
         for face in faces:
             if face.rejected_at is None:
@@ -425,6 +443,9 @@ def reject_faces(
             face.cluster_id = face.person_id = face.assigned_by = face.actor = None
         session.flush()
         _drop_if_empty(session, sources)
+        queue_people_writes(
+            session, JobQueue(clock), dropped, dropped=dropped, actor=actor, now=now
+        )
         return Rejected(faces=len(faces))
 
 
@@ -492,6 +513,15 @@ def _faces(session: Session, face_ids: list[int]) -> list[Face]:
         missing = sorted(set(ids) - {f.id for f in faces})
         raise HTTPException(404, f"No face {', '.join(map(str, missing))}")
     return faces
+
+
+def _items_to_label(session: Session, cluster_id: int) -> list[int]:
+    """The items with a face still to label in the cluster."""
+    return list(
+        session.scalars(
+            sa.select(Face.item_id).where(Face.cluster_id == cluster_id, *_TO_LABEL).distinct()
+        )
+    )
 
 
 def _assign(session: Session, cluster: FaceCluster, person: Person, actor: str) -> int:

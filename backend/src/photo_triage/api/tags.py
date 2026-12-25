@@ -4,7 +4,9 @@ An item's tags are its rows in `tags` from every source: imported from the file,
 added by people, or suggested by the LLM. Adding a tag records it with source
 `user` and the actor. Removing one deletes it from every source, since the file
 holds one flat list. Each item whose tags change gets a metadata write of its whole
-new list (`photo_triage.pipeline.writeback`), which replaces the file's keywords.
+new list (`photo_triage.pipeline.writeback`), which replaces the file's keywords,
+with the names of the people in it added, as people's writes add them
+(`photo_triage.pipeline.people_writes`).
 An item that already has the tag, or lacks the one removed, is left alone, with no
 write.
 """
@@ -20,7 +22,7 @@ from pydantic import AfterValidator, BaseModel, Field
 from photo_triage.api.deps import Actor, AppClock, DbSession
 from photo_triage.api.items import item_tags
 from photo_triage.db.models import Item, ItemStatus, Tag, TagSource
-from photo_triage.pipeline import writeback
+from photo_triage.pipeline import people_writes, writeback
 from photo_triage.worker.queue import JobQueue
 
 logger = logging.getLogger(__name__)
@@ -115,8 +117,10 @@ def change_tags(body: TagChange, session: DbSession, actor: Actor, clock: AppClo
             else:
                 session.execute(sa.delete(Tag).where(Tag.item_id == item_id, Tag.tag == body.tag))
                 tags.remove(body.tag)
+            people = people_writes.names(session, item_id)
+            keywords = sorted({*tags, *people}, key=lambda t: (t.lower(), t))
             writeback.queue_write(
-                session, queue, item_id, {writeback.Field.TAGS: tags}, actor=actor, now=now
+                session, queue, item_id, {writeback.Field.TAGS: keywords}, actor=actor, now=now
             )
             changed.append(item_id)
     if changed:
