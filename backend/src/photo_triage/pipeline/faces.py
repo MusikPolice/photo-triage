@@ -19,6 +19,12 @@ takes the embedding and score of the detected face in the photo it overlaps most
 under it has no embedding, so it's shown and written back but not recognised from.
 A video's regions belong to no frame, so they're matched to none.
 
+A video's faces with a person that lost their frame, when the frames were sampled
+again (`photo_triage.pipeline.frames`), are given back to the new frames: each
+takes the frame, box, score and embedding of the new face most like it
+(`reattach`), keeping its person, and that face isn't stored again. One that no new
+face is like enough stays as it is, with no frame.
+
 A run that finds the same faces as the last reports the output unchanged, and
 leaves their rows alone.
 
@@ -33,12 +39,13 @@ from pathlib import Path
 import numpy as np
 import pillow_heif
 import sqlalchemy as sa
+from numpy.typing import NDArray
 from PIL import Image, ImageOps
 from sqlalchemy.orm import Session, sessionmaker
 
 from photo_triage.db.models import Face, FaceSource, Item, ItemFrame, Job, MediaType
 from photo_triage.ml.faces import DetectedFace, FaceModel, Picture
-from photo_triage.pipeline.embed import to_blob
+from photo_triage.pipeline.embed import from_blob, to_blob
 from photo_triage.pipeline.frames import frame_path
 from photo_triage.pipeline.pictures import decode
 from photo_triage.pipeline.regions import SAME_FACE_IOU, Box, matches
@@ -48,6 +55,12 @@ logger = logging.getLogger(__name__)
 pillow_heif.register_heif_opener()  # pyright: ignore[reportUnknownMemberType]
 
 DECODE_LEAST_PX = 1280
+
+
+REATTACH_SIMILARITY = 0.6
+"""The least cosine similarity at which a new face is taken for a named face that
+lost its frame. The same face on nearby frames is far above it; different people
+are near 0. Calibrated on the real library later in Phase 6."""
 
 
 class FacesError(Exception):
@@ -138,6 +151,29 @@ def detect(
         return _store(session, item_id, found)
 
 
+def reattach(
+    detached: Sequence[NDArray[np.float32]], found: Sequence[NDArray[np.float32]]
+) -> dict[int, int]:
+    """Which of `found` each of `detached` is, by index: the one most like it, by at
+    least `REATTACH_SIMILARITY`. Each found face is one detached face's at most, the
+    most alike pairs first."""
+    pairs = sorted(
+        (
+            (-float(d @ f), i, k)
+            for i, d in enumerate(detached)
+            for k, f in enumerate(found)
+            if float(d @ f) >= REATTACH_SIMILARITY
+        ),
+    )
+    taken: dict[int, int] = {}
+    used: set[int] = set()
+    for _, i, k in pairs:
+        if i not in taken and k not in used:
+            taken[i] = k
+            used.add(k)
+    return taken
+
+
 def _store(session: Session, item_id: int, found: list[Found]) -> bool:
     """Give the item's imported faces the embeddings of those of `found` they match,
     and replace its detected faces with no person by the rest that aren't already a
@@ -151,9 +187,11 @@ def _store(session: Session, item_id: int, found: list[Found]) -> bool:
     ]
     staying = [f for f in faces if f not in replaced]
 
+    slots: list[Found | None] = list(found)
+    seeded = _reattach(faces, slots)
+    found = [f for f in slots if f is not None]
     in_photo = [f for f in found if f.frame_id is None]
     matched = matches([_box(f) for f in imported], [f.box for f in in_photo])
-    seeded = False
     for r, face in enumerate(imported):
         match = in_photo[matched[r]] if r in matched else None
         score, embedding = (match.score, match.embedding) if match else (None, None)
@@ -187,6 +225,35 @@ def _store(session: Session, item_id: int, found: list[Found]) -> bool:
         for f in new
     )
     return True
+
+
+def _reattach(faces: Sequence[Face], found: list[Found | None]) -> bool:
+    """Give each named face with no frame, in a video, the new face most like it,
+    and take that face out of `found` (setting it None). Returns whether any was."""
+    detached = [
+        f
+        for f in faces
+        if f.frame_id is None and f.person_id is not None and f.embedding is not None
+    ]
+    on_frames = [k for k, f in enumerate(found) if f is not None and f.frame_id is not None]
+    if not detached or not on_frames:
+        return False
+    vectors = [from_blob(f.embedding) for f in detached if f.embedding is not None]
+    candidates = [found[k] for k in on_frames]
+    pairs = reattach(vectors, [from_blob(c.embedding) for c in candidates if c is not None])
+    for i, k in pairs.items():
+        face, new = detached[i], candidates[k]
+        assert new is not None
+        face.frame_id = new.frame_id
+        face.bbox_x, face.bbox_y, face.bbox_w, face.bbox_h = (
+            new.box.x,
+            new.box.y,
+            new.box.w,
+            new.box.h,
+        )
+        face.det_score, face.embedding = new.score, new.embedding
+        found[on_frames[k]] = None
+    return bool(pairs)
 
 
 def _box(face: Face) -> Box:
