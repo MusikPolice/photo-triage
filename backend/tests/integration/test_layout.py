@@ -13,6 +13,7 @@ from sqlalchemy.orm import sessionmaker
 
 from photo_triage.db.models import Embedding, Item, ItemStatus, Job, JobStatus, Layout, MediaType
 from photo_triage.ml import FakeClip
+from photo_triage.ml.faces import FakeFaces
 from photo_triage.pipeline import layout
 from photo_triage.pipeline.embed import to_blob
 from photo_triage.settings import Settings
@@ -551,7 +552,7 @@ def test_worker_once_lays_out_the_tier_1_fixtures(
     # back (#122).
 
     assert main(["scan"]) == 0
-    assert main(["--once"], clip=FakeClip()) == 0
+    assert main(["--once"], clip=FakeClip(), faces=FakeFaces()) == 0
 
     with lib.sessions() as session:
         embedded = set(session.scalars(sa.select(Embedding.item_id)))
@@ -567,7 +568,7 @@ def test_worker_once_lays_out_the_tier_1_fixtures(
     assert set(lib.layout()) == embedded == hashed
 
     # Nothing new: a second run fits nothing.
-    assert main(["--once"], clip=FakeClip()) == 0
+    assert main(["--once"], clip=FakeClip(), faces=FakeFaces()) == 0
     assert lib.versions() == {1}
     assert lib.layout_jobs(JobStatus.DONE) == 1
 
@@ -578,7 +579,7 @@ def test_worker_once_lays_out_the_tier_1_fixtures(
         ).one()
     (library / path).unlink()
     assert main(["scan"]) == 0
-    assert main(["--once"], clip=FakeClip()) == 0
+    assert main(["--once"], clip=FakeClip(), faces=FakeFaces()) == 0
     with lib.sessions() as session:
         assert session.get_one(Item, missing).status == ItemStatus.MISSING
     assert lib.versions() == {2}

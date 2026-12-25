@@ -43,6 +43,8 @@ PUBLIC_SETTINGS = {
     "quality_threshold",
     "junk_threshold",
     "duplicate_similarity_threshold",
+    "face_min_size",
+    "face_detection_threshold",
     "trash_retention_days",
     "exif_writes_enabled",
     "worker_noop_stage",

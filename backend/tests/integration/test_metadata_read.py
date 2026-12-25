@@ -15,6 +15,7 @@ from sqlalchemy.orm import sessionmaker
 from photo_triage.db.models import Item, Job, JobStatus, Tag, TagSource
 from photo_triage.files import ExifTool
 from photo_triage.ml import FakeClip
+from photo_triage.ml.faces import FakeFaces
 from photo_triage.settings import Settings
 from photo_triage.worker.__main__ import main
 from photo_triage.worker.loop import Worker
@@ -97,7 +98,15 @@ class Pipeline:
         self.stages = item_stages(settings)
         self.worker = Worker(
             engine,
-            build_runners(settings, engine, self.queue, self.clock, exiftool, clip=FakeClip()),
+            build_runners(
+                settings,
+                engine,
+                self.queue,
+                self.clock,
+                exiftool,
+                clip=FakeClip(),
+                faces=FakeFaces(),
+            ),
             queue=self.queue,
             clock=self.clock,
             item_stages=self.stages,
@@ -266,6 +275,7 @@ def test_bumping_its_version_reads_every_file_again_without_hashing_them(
             pipeline.clock,
             exiftool,
             clip=FakeClip(),
+            faces=FakeFaces(),
         ),
         queue=pipeline.queue,
         clock=pipeline.clock,
@@ -280,6 +290,7 @@ def test_bumping_its_version_reads_every_file_again_without_hashing_them(
         Stage.THUMBNAIL: 0,
         Stage.CLIP: 0,
         Stage.QUALITY: 0,
+        Stage.FACES: 0,
     }
     assert pipeline.done(Stage.SCAN) == scanned  # no file hashed again
     reread = pipeline.done(Stage.METADATA_READ)

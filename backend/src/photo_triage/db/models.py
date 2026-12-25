@@ -96,6 +96,24 @@ class WriteStatus(StrEnum):
     """Failed; queued again while its job retries."""
 
 
+class FaceSource(StrEnum):
+    DETECTED = "detected"
+    """Found by the `faces` stage."""
+    IMPORTED = "imported"
+    """A face region read from the file, with its name if it had one (plan §6.9)."""
+
+
+class FaceAssignment(StrEnum):
+    """How a face came to its person."""
+
+    CLUSTER = "cluster"
+    """Its cluster was named."""
+    RECOGNITION = "recognition"
+    """Matched to a labelled person's faces."""
+    MANUAL = "manual"
+    """Named on its own, or confirmed."""
+
+
 class JobStatus(StrEnum):
     PENDING = "pending"
     RUNNING = "running"
@@ -170,6 +188,74 @@ class ItemFrame(Base):
     """0 for the first frame, in the order they appear."""
     timestamp_s: Mapped[float]
     """Seconds from the start of the video."""
+
+
+class Person(Base):
+    """Someone whose faces are named (plan §6.9)."""
+
+    __tablename__ = "people"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(sa.String(255), unique=True)
+    created_at: Mapped[dt.datetime] = mapped_column(UTCDateTime)
+    actor: Mapped[str] = mapped_column(sa.String(255))
+
+
+class FaceCluster(Base):
+    """A group of faces that look like one person, from clustering (plan §6.9).
+    Naming it sets its person."""
+
+    __tablename__ = "face_clusters"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    person_id: Mapped[int | None] = mapped_column(sa.ForeignKey("people.id", ondelete="SET NULL"))
+    created_at: Mapped[dt.datetime] = mapped_column(UTCDateTime)
+
+
+class Face(Base):
+    """A face in a photo, or in one of a video's sampled frames (plan §6.9).
+
+    Its box is normalised: a share of the upright picture's width and height, from
+    its top left, so it holds at any size. `photo_triage.pipeline.faces` replaces an
+    item's detected faces each run, but keeps imported ones and any with a person.
+    """
+
+    __tablename__ = "faces"
+    __table_args__ = (
+        # An item's faces.
+        sa.Index("ix_faces_item_id", "item_id"),
+        # A person's faces, and the unassigned ones (null), which clustering reads.
+        sa.Index("ix_faces_person_id", "person_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    item_id: Mapped[int] = mapped_column(sa.ForeignKey("items.id", ondelete="CASCADE"))
+    frame_id: Mapped[int | None] = mapped_column(
+        sa.ForeignKey("item_frames.id", ondelete="CASCADE")
+    )
+    """The video frame it's in; null in a photo. New frames replace a video's faces."""
+    cluster_id: Mapped[int | None] = mapped_column(
+        sa.ForeignKey("face_clusters.id", ondelete="SET NULL")
+    )
+    person_id: Mapped[int | None] = mapped_column(sa.ForeignKey("people.id", ondelete="SET NULL"))
+    bbox_x: Mapped[float] = mapped_column(sa.Float)
+    """The left edge, 0 to 1 of the width."""
+    bbox_y: Mapped[float] = mapped_column(sa.Float)
+    """The top edge, 0 to 1 of the height."""
+    bbox_w: Mapped[float] = mapped_column(sa.Float)
+    bbox_h: Mapped[float] = mapped_column(sa.Float)
+    det_score: Mapped[float | None] = mapped_column(sa.Float)
+    """The detector's confidence, 0 to 1. Null for an imported region."""
+    embedding: Mapped[bytes | None] = mapped_column(sa.LargeBinary)
+    """512 little-endian float32s, of length 1 (ArcFace). Null for an imported
+    region no detected face matched."""
+    source: Mapped[FaceSource] = mapped_column(_enum(FaceSource, "face_source"))
+    assigned_by: Mapped[FaceAssignment | None] = mapped_column(
+        _enum(FaceAssignment, "face_assignment")
+    )
+    """How it got its person; null without one."""
+    actor: Mapped[str | None] = mapped_column(sa.String(255))
+    """Who assigned its person, when a person did."""
 
 
 class Embedding(Base):

@@ -25,6 +25,7 @@ from photo_triage.db.engine import DB_FILENAME
 from photo_triage.db.models import DuplicateGroup, DuplicateMember, GroupStatus, Item
 from photo_triage.flagging import quality_rules
 from photo_triage.ml import FakeClip
+from photo_triage.ml.faces import FakeFaces
 from photo_triage.settings import Settings
 from photo_triage.worker.__main__ import main
 
@@ -44,7 +45,7 @@ def groups_by_paths(engine: Engine) -> dict[frozenset[str], GroupStatus]:
 
 def process(clip: FakeClip) -> None:
     assert main(["scan"]) == 0
-    assert main(["--once"], clip=clip) == 0
+    assert main(["--once"], clip=clip, faces=FakeFaces()) == 0
 
 
 def test_a_group_kept_whole_isn_t_pending_after_the_database_is_rebuilt(
@@ -93,7 +94,7 @@ def test_a_group_kept_whole_isn_t_pending_after_the_database_is_rebuilt(
             json={"reviewer": "reviewer-safety", "action": "keep_all"},
         )
         assert response.status_code == 200, response.text
-    assert main(["--once"], clip=clip) == 0  # makes the marker writes
+    assert main(["--once"], clip=clip, faces=FakeFaces()) == 0  # makes the marker writes
 
     # Lose the database, and build it again from the library.
     migrated.dispose()
@@ -144,7 +145,7 @@ def test_a_kept_flagged_item_isn_t_queued_after_the_database_is_rebuilt(
             f"/api/quality/{found['item']['id']}/decide", json={**reviewer, "action": "keep"}
         )
         assert response.status_code == 200, response.text
-    assert main(["--once"], clip=clip) == 0  # makes the marker write
+    assert main(["--once"], clip=clip, faces=FakeFaces()) == 0  # makes the marker write
 
     # Lose the database, and build it again from the library.
     migrated.dispose()

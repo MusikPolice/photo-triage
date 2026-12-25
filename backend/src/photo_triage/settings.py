@@ -203,6 +203,14 @@ class Settings(BaseSettings):
     Calibrated on the real library (#157): from 0.97 up, pairs are mostly burst shots
     of one moment; below, mostly the same subject in different shots."""
 
+    face_min_size: Annotated[int, Field(ge=1)] = 40
+    """The shorter side of the smallest face kept, in the picture's pixels (plan
+    §6.9). Smaller ones are too blurred to recognise."""
+
+    face_detection_threshold: Annotated[float, Field(ge=0, le=1)] = 0.5
+    """The detector score below which a face is dropped (plan §6.9). SCRFD's own
+    default; calibrated on the real library later in Phase 6."""
+
     trash_retention_days: Annotated[int, Field(ge=1)] = 30
     """Days a trashed file stays in the trash before it's purged (plan §6.8)."""
     exif_writes_enabled: bool = False
@@ -216,8 +224,8 @@ class Settings(BaseSettings):
 
     worker_fake_clip: bool = False
     """Embeds with `FakeClip`, which needs no model weights, under `CLIP_MODEL`'s
-    name, and rates aesthetics with `FakeHead`, for the end-to-end tests' stack
-    (`just e2e`). The API's search uses it too."""
+    name, rates aesthetics with `FakeHead`, and finds faces with `FakeFaces`, for the
+    end-to-end tests' stack (`just e2e`). The API's search uses it too."""
 
     fake_now: AwareDatetime | None = None
     """Starts the worker's clock at this time (with a UTC offset, e.g.

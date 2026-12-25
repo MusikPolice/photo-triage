@@ -18,6 +18,7 @@ from test_no_escape import differences, outside, snapshot
 
 from photo_triage.db.models import Item, MetadataWrite, WriteStatus
 from photo_triage.ml import FakeClip
+from photo_triage.ml.faces import FakeFaces
 from photo_triage.pipeline import identity, writeback
 from photo_triage.pipeline.writeback import Field
 from photo_triage.settings import Settings
@@ -37,7 +38,7 @@ def processed(
     for name in ("PHOTO_DIR", "TRASH_DIR", "DATA_DIR", "MODELS_DIR"):
         monkeypatch.setenv(name, str(getattr(settings, name.lower())))
     assert main(["scan"]) == 0
-    assert main(["--once"], clip=FakeClip()) == 0
+    assert main(["--once"], clip=FakeClip(), faces=FakeFaces()) == 0
     queue = JobQueue()
     with Session(migrated, expire_on_commit=False) as session, session.begin():
         items = list(session.scalars(sa.select(Item)))
@@ -64,7 +65,7 @@ def test_a_dry_run_changes_no_file(
 ) -> None:
     before = snapshot(tmp_path)
 
-    assert main(["--once"], clip=FakeClip()) == 0
+    assert main(["--once"], clip=FakeClip(), faces=FakeFaces()) == 0
 
     after = snapshot(tmp_path)
     data = settings.data_dir.relative_to(tmp_path)
@@ -86,7 +87,7 @@ def test_writes_keep_every_file_s_pixels_and_mtime(
     }
     mtimes = {i.id: (settings.photo_dir / i.path).stat().st_mtime_ns for i in processed}
 
-    assert main(["--once"], clip=FakeClip()) == 0
+    assert main(["--once"], clip=FakeClip(), faces=FakeFaces()) == 0
 
     statuses = _statuses(migrated)
     assert statuses.count(WriteStatus.APPLIED) >= len(before)

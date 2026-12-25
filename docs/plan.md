@@ -421,6 +421,7 @@ Environment variables, documented in `.env.example`:
 | `JUNK_THRESHOLD` | `0.6` | Junk probability above which items are flagged. A default: the Quality page can override it (§6.8) |
 | `DUPLICATE_SIMILARITY_THRESHOLD` | `0.98` | CLIP cosine similarity for duplicate linking |
 | `FACE_MIN_SIZE` | `40` | Minimum face size in pixels |
+| `FACE_DETECTION_THRESHOLD` | `0.5` | Detection score below which a face is dropped (§6.9) |
 | `FACE_MATCH_THRESHOLD` | *(tbd)* | Recognition distance threshold |
 | `VIDEO_SAMPLE_FRAMES` | `5` | Frames sampled per video |
 | `THUMBNAIL_SIZE` | `400` | Long-edge thumbnail size |

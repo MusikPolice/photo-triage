@@ -15,6 +15,7 @@ from photo_triage.api import map_points
 from photo_triage.api.app import create_app
 from photo_triage.db.models import Item, ItemStatus, Layout, MediaType, Quality
 from photo_triage.ml import FakeClip
+from photo_triage.ml.faces import FakeFaces
 from photo_triage.settings import Settings
 from photo_triage.worker.__main__ import main
 
@@ -226,7 +227,7 @@ async def test_the_tier_1_fixtures_are_served_once_laid_out(
     }.items():
         monkeypatch.setenv(name, str(value))
     assert main(["scan"]) == 0
-    assert main(["--once"], clip=FakeClip()) == 0
+    assert main(["--once"], clip=FakeClip(), faces=FakeFaces()) == 0
     with sessionmaker(migrated)() as session:
         items = {
             item.id: item

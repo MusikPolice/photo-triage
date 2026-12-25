@@ -23,6 +23,7 @@ from photo_triage.db.models import (
 )
 from photo_triage.flagging import QualityRules
 from photo_triage.ml import FakeClip
+from photo_triage.ml.faces import FakeFaces
 from photo_triage.pipeline import duplicates
 from photo_triage.settings import Settings
 from photo_triage.worker import duplicate_schedule
@@ -334,7 +335,7 @@ def test_the_worker_groups_after_laying_out_the_library(
     monkeypatch.setenv("CLIP_MODEL", FakeClip().model)  # the model laid out
 
     assert main(["scan"]) == 0
-    assert main(["--once"], clip=FakeClip()) == 0
+    assert main(["--once"], clip=FakeClip(), faces=FakeFaces()) == 0
 
     with Session(migrated) as session:
         statuses = session.scalars(sa.select(Job.status).where(Job.stage == Stage.DUPLICATES))

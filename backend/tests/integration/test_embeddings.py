@@ -16,6 +16,7 @@ from photo_triage.db.models import Embedding, Item, ItemFrame, Job, JobStatus, M
 from photo_triage.files import ExifTool
 from photo_triage.ml import ClipEmbedder, FakeClip
 from photo_triage.ml.aesthetic import AestheticHead
+from photo_triage.ml.faces import FaceModel, FakeFaces
 from photo_triage.pipeline.embed import from_blob, mean_vector
 from photo_triage.pipeline.frames import frame_path
 from photo_triage.settings import Settings
@@ -28,6 +29,9 @@ START = dt.datetime(2026, 11, 8, 2, tzinfo=dt.UTC)
 SUPPORTED = 43
 """Tier-1 files the scanner takes: every one but the truncated JPEG, the PNG and
 faces/SOURCES.md. The damaged JPEG is among them."""
+
+
+FAKE_FACES = FakeFaces()
 
 
 class Pipeline:
@@ -48,10 +52,12 @@ class Pipeline:
         *,
         without: Stage | None = None,
         aesthetic: AestheticHead | None = None,
+        face_model: FaceModel | None = FAKE_FACES,
         **stages: ItemStage,
     ) -> None:
         """`embedder` is `FakeClip()` unless given; `without` leaves a stage's jobs
-        queued; `aesthetic` rates embeddings, as the worker's default if not given."""
+        queued; `aesthetic` rates embeddings, as the worker's default if not given;
+        `face_model` finds faces, the worker's default if None."""
         self.settings = settings
         self.stages = {**item_stages(settings), **stages}
         runners = build_runners(
@@ -62,6 +68,7 @@ class Pipeline:
             self.exiftool,
             clip=FakeClip() if embedder is None else embedder,
             aesthetic=aesthetic,
+            faces=face_model,
         )
         self.worker = Worker(
             self.engine,
@@ -130,7 +137,7 @@ def test_worker_once_gives_every_supported_item_one_embedding(
     monkeypatch.setenv("MODELS_DIR", str(settings.models_dir))
 
     assert main(["scan"]) == 0
-    assert main(["--once"], clip=FakeClip()) == 0
+    assert main(["--once"], clip=FakeClip(), faces=FakeFaces()) == 0
 
     with Session(migrated) as session:
         rows = list(session.scalars(sa.select(Embedding)))
