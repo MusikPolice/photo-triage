@@ -81,7 +81,9 @@ def test_worker_once_finds_faces_in_every_supported_item(
         )
         frames = {frame.id: frame.item_id for frame in session.scalars(sa.select(ItemFrame))}
         videos = set(session.scalars(sa.select(Item.id).where(Item.media_type == MediaType.VIDEO)))
-        named = session.scalar(sa.select(Item.id).where(Item.path == "metadata/face-region.jpg"))
+        named = session.scalars(
+            sa.select(Item.id).where(Item.path == "metadata/face-region.jpg")
+        ).one()
     assert len(active) == SUPPORTED
     assert done == active
     faces = _faces(migrated)
