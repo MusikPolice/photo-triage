@@ -4,6 +4,7 @@
   import { ROUTE_HREF } from "./lib/route";
   import { restoreAll } from "./lib/lasso";
   import { movedSummary } from "./lib/trash";
+  import { withPerson, type PersonRef } from "./lib/person-filter";
 
   interface Props {
     feed: ActivityFeed;
@@ -21,6 +22,19 @@
   /** Items trashed from the lightbox or the map since it loaded its points: it
    * leaves them out. The next load of the points leaves them out anyway. */
   let hidden = $state.raw<ReadonlySet<number>>(new Set());
+
+  /** The map's person chips: the items all of them are in stay lit. Here, so the
+   * lightbox can add one. */
+  let people = $state.raw<PersonRef[]>([]);
+
+  function choosePeople(chosen: PersonRef[]): void {
+    people = chosen;
+  }
+
+  function showPerson(person: PersonRef): void {
+    people = withPerson(people, person);
+    onClose();
+  }
 
   /** How long the toast offers to undo a trash. */
   const TOAST_MS = 10_000;
@@ -82,6 +96,8 @@
     {onOpen}
     {hidden}
     onTrashed={hide}
+    {people}
+    onPeople={choosePeople}
   />
 {:catch error}
   <p class="note">
@@ -90,7 +106,7 @@
 {/await}
 
 {#if openItem !== null}
-  <Lightbox itemId={openItem} {onOpen} {onClose} onTrashed={trashed} />
+  <Lightbox itemId={openItem} {onOpen} {onClose} onTrashed={trashed} onPerson={showPerson} />
 {/if}
 
 {#if toast !== null}

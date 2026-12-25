@@ -4,7 +4,8 @@
    * mouse, the trackpad and touch, and reloads its points and atlas manifest when the
    * activity feed announces a new layout or set of sheets. A search highlights its
    * matches in place: they keep their colour, with a ring, and the rest dim. A
-   * narrowed date range dims what's outside it, stacking with a search. On desktop,
+   * narrowed date range dims what's outside it, stacking with a search, and so do
+   * person chips: only the items every chosen person is in stay lit. On desktop,
    * the lasso selects what's inside an outline, and the action bar trashes or tags
    * it. */
   import {
@@ -84,6 +85,16 @@
     type Vertex,
   } from "./lib/lasso";
   import { ROUTE_HREF } from "./lib/route";
+  import {
+    both,
+    choosable,
+    getPersonItems,
+    idMask,
+    withoutPerson,
+    withPerson,
+    type PersonRef,
+  } from "./lib/person-filter";
+  import { getPeople, type PersonSummary } from "./lib/people";
 
   interface Props {
     /** The layout version from the activity feed, or null before the first fit or
@@ -100,6 +111,9 @@
     hidden?: ReadonlySet<number>;
     /** The selection was moved to the trash: these items, and what to say. */
     onTrashed?: (itemIds: number[], text: string) => void;
+    /** The person chips: only the items all of them are in stay lit. */
+    people?: readonly PersonRef[];
+    onPeople?: (people: PersonRef[]) => void;
   }
 
   const {
@@ -109,6 +123,8 @@
     onOpen,
     hidden = new Set(),
     onTrashed = () => {},
+    people = [],
+    onPeople = () => {},
   }: Props = $props();
 
   let container = $state<HTMLDivElement | null>(null);
@@ -311,9 +327,52 @@
     return { from, to: Math.min(Math.max(dateRange.to, from), span.to) };
   });
 
-  /** What's highlighted, from the search and the date range, or null with neither. */
+  /** The named people, for the chips' "Add a person" list. */
+  let named = $state.raw<PersonSummary[]>([]);
+  async function loadNamed(): Promise<void> {
+    try {
+      named = await getPeople();
+    } catch {
+      // The list stays as it was; the next focus tries again.
+    }
+  }
+  $effect(() => {
+    void loadNamed();
+  });
+
+  /** The items every chip's person is in, or null with no chips (or while loading). */
+  let personItems = $state.raw<number[] | null>(null);
+  let personSeq = 0;
+  let personError = $state<string | null>(null);
+  $effect(() => {
+    const ids = people.map((person) => person.id);
+    const seq = ++personSeq;
+    personError = null;
+    if (ids.length === 0) {
+      personItems = null;
+      return;
+    }
+    getPersonItems(ids).then(
+      (found) => {
+        if (seq === personSeq) personItems = found;
+      },
+      (error: unknown) => {
+        if (seq === personSeq) personError = error instanceof Error ? error.message : String(error);
+      },
+    );
+  });
+  const personMask = $derived(
+    points === null || people.length === 0 || personItems === null
+      ? null
+      : idMask(points, personItems),
+  );
+
+  /** What's highlighted, from the search, the date range and the person chips, or
+   * null with none of them. */
   const highlighted = $derived(
-    points === null ? null : shownBy(points, searchMatches, dateMask(points, sliderRange, span)),
+    points === null
+      ? null
+      : shownBy(points, searchMatches, both(dateMask(points, sliderRange, span), personMask)),
   );
 
   async function runSearch(event: SubmitEvent): Promise<void> {
@@ -826,6 +885,45 @@
           <DateRangeSlider {span} range={sliderRange} onChange={chooseDates} />
         </div>
       {/if}
+      {#if named.length > 0 || people.length > 0}
+        <div class="people">
+          <span class="dates-label">People</span>
+          {#each people as person (person.id)}
+            <button
+              type="button"
+              class="chip"
+              aria-label={`Remove ${person.name}`}
+              onclick={() => {
+                onPeople(withoutPerson(people, person.id));
+              }}>{person.name} <span aria-hidden="true">×</span></button
+            >
+          {/each}
+          {#if choosable(named, people).length > 0}
+            <select
+              aria-label="Add a person"
+              onfocus={loadNamed}
+              onchange={(event) => {
+                const id = Number(event.currentTarget.value);
+                const person = named.find((p) => p.id === id);
+                event.currentTarget.value = "";
+                if (person !== undefined) onPeople(withPerson(people, { id, name: person.name }));
+              }}
+            >
+              <option value="">Add a person…</option>
+              {#each choosable(named, people) as person (person.id)}
+                <option value={person.id}>{person.name}</option>
+              {/each}
+            </select>
+          {/if}
+          {#if personError !== null}
+            <span class="search-status error" role="alert">{personError}</span>
+          {:else if people.length > 0 && highlighted !== null && results === null}
+            <span class="dates-range" aria-live="polite"
+              >{highlighted.ids.length.toLocaleString()} items</span
+            >
+          {/if}
+        </div>
+      {/if}
       <fieldset class="colour-by">
         <legend>Colour</legend>
         {#each COLOUR_BY as by (by)}
@@ -989,6 +1087,36 @@
 
   .dates-label {
     color: var(--muted);
+  }
+
+  .people {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.375rem 0.5rem;
+  }
+
+  .chip {
+    padding: 0.125rem 0.625rem;
+    color: var(--bg);
+    font: inherit;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    background: var(--map-dot);
+    border: 0;
+    border-radius: 999px;
+    cursor: pointer;
+  }
+
+  .people select {
+    max-width: 12rem;
+    padding: 0.125rem 0.375rem;
+    color: inherit;
+    font: inherit;
+    font-size: 0.8125rem;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 0.375rem;
   }
 
   .dates-range {
