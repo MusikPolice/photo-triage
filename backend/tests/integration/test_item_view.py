@@ -114,6 +114,7 @@ async def test_details_say_what_the_lightbox_shows(
         "file_size_bytes": (Path("photos/metadata/keywords.jpg")).stat().st_size,
         "damaged": False,
         "tags": ["apple", "Tofino", "zebra"],
+        "people": [],
         "quality": {"signals": None, "composite": None, "flagged": False, "reasons": []},
     }
 

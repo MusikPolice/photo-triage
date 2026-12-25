@@ -153,6 +153,7 @@ async def test_an_empty_or_overlong_query_is_refused(client: AsyncClient, q: str
     assert (await client.get("/api/search")).status_code == 422
 
 
+@pytest.mark.usefixtures("migrated")  # names are looked up first
 async def test_without_the_model_search_says_where_it_should_be(
     client: AsyncClient, settings: Settings
 ) -> None:

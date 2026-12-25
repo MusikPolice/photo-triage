@@ -459,6 +459,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/people/items": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Person Items
+     * @description The items with every one of the people `ids` in them, for the person chips.
+     */
+    get: operations["person_items_api_people_items_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/quality/next": {
     parameters: {
       query?: never;
@@ -889,6 +909,11 @@ export interface components {
       media_type: components["schemas"]["MediaType"];
       /** Path */
       path: string;
+      /**
+       * People
+       * @default []
+       */
+      people: components["schemas"]["PersonRef"][];
       quality: components["schemas"]["ItemQuality"];
       /** Tags */
       tags: string[];
@@ -1044,6 +1069,18 @@ export interface components {
       /** Reviewer */
       reviewer: string;
     };
+    /** PersonItems */
+    PersonItems: {
+      /** Item Ids */
+      item_ids: number[];
+    };
+    /** PersonRef */
+    PersonRef: {
+      /** Id */
+      id: number;
+      /** Name */
+      name: string;
+    };
     /** PersonSummary */
     PersonSummary: {
       /** Face Count */
@@ -1175,8 +1212,18 @@ export interface components {
       floor: number;
       /** Matches */
       matches: components["schemas"]["Match"][];
+      /**
+       * People
+       * @default []
+       */
+      people: components["schemas"]["PersonRef"][];
       /** Query */
       query: string;
+      /**
+       * Text
+       * @default
+       */
+      text: string;
     };
     /** SelectedFaces */
     SelectedFaces: {
@@ -2229,6 +2276,37 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["PersonSummary"][];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  person_items_api_people_items_get: {
+    parameters: {
+      query: {
+        ids: number[];
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PersonItems"];
         };
       };
       /** @description Validation Error */
