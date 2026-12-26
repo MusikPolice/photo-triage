@@ -98,6 +98,27 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/faces/assign": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Assign Faces
+     * @description Assign the person to the items' faces, from the map's lasso: an item with one
+     *     unassigned face gets it; one with none or several is skipped, saying why.
+     */
+    post: operations["assign_faces_api_faces_assign_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/faces/clusters": {
     parameters: {
       query?: never;
@@ -582,6 +603,27 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/people/colouring": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Colouring
+     * @description Who colours each item when the map is coloured by person: the people in the
+     *     most items, and each of their items' person among them. The rest are grey.
+     */
+    get: operations["colouring_api_people_colouring_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/people/items": {
     parameters: {
       query?: never;
@@ -1039,6 +1081,20 @@ export interface components {
       stages: components["schemas"]["StageActivity"][];
       worker: components["schemas"]["WorkerActivity"];
     };
+    /** AssignFaces */
+    AssignFaces: {
+      /** Item Ids */
+      item_ids: number[];
+      /** Person Id */
+      person_id: number;
+    };
+    /** AssignSkipped */
+    AssignSkipped: {
+      /** Id */
+      id: number;
+      /** Reason */
+      reason: string;
+    };
     /** Assigned */
     Assigned: {
       /** Faces */
@@ -1047,6 +1103,13 @@ export interface components {
       name: string | null;
       /** Person Id */
       person_id: number;
+    };
+    /** AssignedFaces */
+    AssignedFaces: {
+      /** Assigned */
+      assigned: number[];
+      /** Skipped */
+      skipped: components["schemas"]["AssignSkipped"][];
     };
     /** ClusterCard */
     ClusterCard: {
@@ -1344,6 +1407,15 @@ export interface components {
     NextRequest: {
       /** Reviewer */
       reviewer: string;
+    };
+    /** PersonColouring */
+    PersonColouring: {
+      /** Item Ids */
+      item_ids: number[];
+      /** People */
+      people: components["schemas"]["PersonSummary"][];
+      /** Person Ids */
+      person_ids: number[];
     };
     /** PersonItems */
     PersonItems: {
@@ -1878,6 +1950,46 @@ export interface operations {
         };
         content: {
           "text/event-stream": unknown;
+        };
+      };
+    };
+  };
+  assign_faces_api_faces_assign_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["AssignFaces"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AssignedFaces"];
+        };
+      };
+      /** @description No such person */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -2810,6 +2922,26 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  colouring_api_people_colouring_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PersonColouring"];
         };
       };
     };
