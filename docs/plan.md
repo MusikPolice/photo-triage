@@ -366,6 +366,13 @@ faces
   candidate_person_id,             -- recognition's borderline match, for the
   candidate_similarity             --   confirmation queue (§6.9 step 4)
 
+face_confirmations                 -- answers in the confirmation queue: a no means
+  id, face_id, person_id,          --   the face isn't asked about, or given, that
+  answer (yes | no), similarity,   --   person again; an undone answer doesn't count
+  actor, decided_at, undone_at
+face_leases                        -- a face in the queue a reviewer is looking at (§10)
+  face_id, reviewer, expires_at
+
 tags
   item_id, tag, source (llm | user | imported), model, created_at, actor
 captions
