@@ -243,7 +243,7 @@ All file metadata writes go through a **write queue** in SQLite, applied by the 
 | Tags | `IPTC:Keywords` + `XMP-dc:Subject` | `XMP-dc:Subject` | `XMP-dc:Subject` + `Keys:Keywords` (one comma-separated string) |
 | Caption | `XMP-dc:Description` + `EXIF:ImageDescription` | same as JPEG | `XMP-dc:Description` |
 | People | `XMP-iptcExt:PersonInImage` + keyword | same | same |
-| Face regions | `XMP-mwg-rs:RegionInfo` | same | same |
+| Face regions | `XMP-mwg-rs:RegionInfo` | same | — (names only: a video's faces are on single frames) |
 | Reviewed marker | `XMP-phototriage:Reviewed` (e.g. `quality,duplicates`) | same | same |
 
 Verified with exiftool 13.59 in Phase 2 (`tests/integration/test_metadata_writeback.py`): every field above round-trips on each container, and the pixels, media streams, inode and mtime are unchanged. Two mappings differ from the JPEG one:

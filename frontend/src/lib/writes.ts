@@ -36,7 +36,38 @@ export function statusLabel(status: WriteStatus): string {
   return STATUS_LABELS[status];
 }
 
-const FIELD_LABELS: Record<string, string> = { tags: "Tags", reviewed: "Reviewed" };
+const FIELD_LABELS: Record<string, string> = {
+  tags: "Tags",
+  reviewed: "Reviewed",
+  people: "People",
+  regions: "Face regions",
+};
+
+/** Fields a write asks for that aren't in the file: `people_dropped` says which
+ * names `people` takes out, and the People row shows the result. */
+const HIDDEN_FIELDS: ReadonlySet<string> = new Set(["people_dropped"]);
+
+interface Region {
+  name: string;
+  x: number;
+  y: number;
+}
+
+function isRegion(value: unknown): value is Region {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof (value as Region).name === "string" &&
+    typeof (value as Region).x === "number" &&
+    typeof (value as Region).y === "number"
+  );
+}
+
+/** A face region for people: its name and where its centre is, "Ada (41%, 25%)". */
+function formatRegion(region: Region): string {
+  const percent = (share: number) => `${String(Math.round(share * 100))}%`;
+  return `${region.name} (${percent(region.x)}, ${percent(region.y)})`;
+}
 
 export interface FieldChange {
   /** "Tags". */
@@ -50,7 +81,8 @@ export interface FieldChange {
 /** A field's value for people: "beach, café", or "none" for an empty list. */
 export function formatValue(value: unknown): string {
   if (Array.isArray(value)) {
-    return value.length === 0 ? "none" : value.map(String).join(", ");
+    if (value.length === 0) return "none";
+    return value.map((v) => (isRegion(v) ? formatRegion(v) : String(v))).join(", ");
   }
   if (value === null || value === undefined) return "none";
   return typeof value === "string" ? value : JSON.stringify(value);
@@ -59,15 +91,17 @@ export function formatValue(value: unknown): string {
 /** Each field the write asked for, with its value before and after. A field the
  * file already had is shown unchanged on both sides. */
 export function fieldChanges(write: LoggedWrite): FieldChange[] {
-  return Object.keys(write.fields).map((field) => {
-    const asked = write.fields[field];
-    const read = write.before !== null;
-    const before = read && field in (write.before ?? {}) ? write.before?.[field] : asked;
-    const after = write.after !== null && field in write.after ? write.after[field] : asked;
-    return {
-      label: FIELD_LABELS[field] ?? field,
-      before: read ? formatValue(before) : null,
-      after: formatValue(after),
-    };
-  });
+  return Object.keys(write.fields)
+    .filter((field) => !HIDDEN_FIELDS.has(field))
+    .map((field) => {
+      const asked = write.fields[field];
+      const read = write.before !== null;
+      const before = read && field in (write.before ?? {}) ? write.before?.[field] : asked;
+      const after = write.after !== null && field in write.after ? write.after[field] : asked;
+      return {
+        label: FIELD_LABELS[field] ?? field,
+        before: read ? formatValue(before) : null,
+        after: formatValue(after),
+      };
+    });
 }

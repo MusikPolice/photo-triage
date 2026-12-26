@@ -50,6 +50,24 @@ describe("fieldChanges", () => {
   });
 });
 
+describe("people's writes", () => {
+  it("shows people and face regions, and not the names a write drops", () => {
+    const named = write({
+      fields: {
+        people: ["Ada"],
+        people_dropped: ["Bob"],
+        regions: [{ name: "Ada", x: 0.412, y: 0.25, w: 0.1, h: 0.12 }],
+      },
+      before: { people: ["Bob"], regions: [] },
+      after: { people: ["Ada"], regions: [{ name: "Ada", x: 0.412, y: 0.25, w: 0.1, h: 0.12 }] },
+    });
+    expect(fieldChanges(named)).toEqual([
+      { label: "People", before: "Bob", after: "Ada" },
+      { label: "Face regions", before: "none", after: "Ada (41%, 25%)" },
+    ]);
+  });
+});
+
 describe("formatValue", () => {
   it.each([
     [["a", "b"], "a, b"],

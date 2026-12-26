@@ -14,8 +14,18 @@ Fields, and where each goes, by container (plan §6.10's table):
   string.
 - `reviewed`, a list of review kinds such as `duplicates`:
   `XMP-phototriage:Reviewed`, comma-separated.
+- `people`, a list of names: `XMP-iptcExt:PersonInImage`. The names the file has
+  that a write's `people_dropped` lists are taken out, and the write's added: a name
+  another tool put there, which photo-triage doesn't hold, stays.
+- `regions`, a list of named faces, each `{name, x, y, w, h}`: an MWG area as the
+  file holds it (centred, normalised, in the picture as stored), photos only. They
+  replace the file's named `Face` regions in `XMP-mwg-rs:RegionInfo`, which are all
+  photo-triage's (`photo_triage.pipeline.regions` imports every one), and every
+  other region, unnamed or of another type, stays as it was, as does the file's
+  `AppliedToDimensions` (the picture's stored size, if it had none).
 
-A field's value is the whole new value: the tags written replace the file's.
+A field's value is otherwise the whole new value: the tags written replace the
+file's. People's names go into the tags too (`photo_triage.pipeline.people_writes`).
 """
 
 import datetime as dt
@@ -32,7 +42,14 @@ from sqlalchemy.orm import Session, sessionmaker
 from photo_triage.db.models import Item, ItemStatus, Job, MetadataWrite, WriteStatus
 from photo_triage.files import MetadataWriter
 from photo_triage.pipeline.identity import VIDEO_SUFFIXES
-from photo_triage.pipeline.metadata import KEYWORD_TAGS, REVIEWED_TAG, keywords, reviewed_kinds
+from photo_triage.pipeline.metadata import (
+    KEYWORD_TAGS,
+    REVIEWED_TAG,
+    keywords,
+    reviewed_kinds,
+    values,
+)
+from photo_triage.pipeline.regions import PEOPLE_TAG, REGION_TAG
 from photo_triage.worker.queue import JobQueue, Stage
 
 logger = logging.getLogger(__name__)
@@ -41,9 +58,16 @@ logger = logging.getLogger(__name__)
 class Field(StrEnum):
     TAGS = "tags"
     REVIEWED = "reviewed"
+    PEOPLE = "people"
+    PEOPLE_DROPPED = "people_dropped"
+    """Not a field of the file: the names `people` takes out of it."""
+    REGIONS = "regions"
 
 
-Fields = Mapping[Field, list[str]]
+Fields = Mapping[Field, list[Any]]
+
+_ESCAPED = frozenset(",[]{}|=")
+"""Characters exiftool's structure syntax needs escaped (with `|`) in a value."""
 
 
 class Container(StrEnum):
@@ -85,9 +109,14 @@ def queue_write(
     return write
 
 
-def exiftool_args(kind: Container, fields: Fields) -> list[str]:
+def exiftool_args(
+    kind: Container,
+    fields: Fields,
+    region_info: Mapping[str, Any] | None = None,
+) -> list[str]:
     """The exiftool assignments that set `fields` in a file of this kind. An empty
-    list clears the field."""
+    list clears the field. `regions` needs the whole `RegionInfo` to write,
+    `region_info`, with the other regions in it (`merged_region_info`)."""
     args: list[str] = []
     if (tags := fields.get(Field.TAGS)) is not None:
         args += _list_args("XMP-dc:Subject", tags)
@@ -98,7 +127,86 @@ def exiftool_args(kind: Container, fields: Fields) -> list[str]:
             args.append(f"-Keys:Keywords={', '.join(tags)}")
     if (reviewed := fields.get(Field.REVIEWED)) is not None:
         args.append(f"-{REVIEWED_TAG}={','.join(reviewed)}")
+    if (people := fields.get(Field.PEOPLE)) is not None:
+        args += _list_args(PEOPLE_TAG, people)
+    if Field.REGIONS in fields:
+        has_regions = region_info is not None and region_info.get("RegionList")
+        info = _struct(region_info) if has_regions else ""
+        args.append(f"-{REGION_TAG}={info}")
     return args
+
+
+def _struct(value: Any) -> str:
+    """`value` in exiftool's structure syntax: `{Field=value,...}` and `[a,b]`."""
+    if isinstance(value, Mapping):
+        return "{" + ",".join(f"{k}={_struct(v)}" for k, v in value.items()) + "}"  # pyright: ignore[reportUnknownVariableType, reportUnknownArgumentType]
+    if isinstance(value, list):
+        return "[" + ",".join(_struct(v) for v in value) + "]"  # pyright: ignore[reportUnknownVariableType]
+    text = str(value)
+    escaped = "".join(f"|{c}" if c in _ESCAPED else c for c in text)
+    return f"|{escaped}" if text[:1].isspace() else escaped
+
+
+def region_entry(region: Mapping[str, Any]) -> dict[str, Any]:
+    """One of `regions`' named faces as an MWG region."""
+    area = {k: round(float(region[k]), 6) for k in ("x", "y", "w", "h")}
+    return {
+        "Area": {
+            "X": area["x"],
+            "Y": area["y"],
+            "W": area["w"],
+            "H": area["h"],
+            "Unit": "normalized",
+        },
+        "Name": region["name"],
+        "Type": "Face",
+    }
+
+
+def merged_region_info(
+    file_info: Mapping[str, Any] | None,
+    regions: Sequence[Mapping[str, Any]],
+    stored_size: tuple[int, int] | None,
+) -> dict[str, Any]:
+    """The `RegionInfo` to write: the file's regions but its named faces, then
+    `regions`, with the file's `AppliedToDimensions`, or `stored_size` (width,
+    height) if it had none."""
+    kept = [r for r in _region_list(file_info) if not _named_face(r)]
+    info: dict[str, Any] = {}
+    dims = (file_info or {}).get("AppliedToDimensions")
+    if isinstance(dims, Mapping):
+        info["AppliedToDimensions"] = dict(dims)  # pyright: ignore[reportUnknownArgumentType]
+    elif stored_size is not None:
+        info["AppliedToDimensions"] = {"W": stored_size[0], "H": stored_size[1], "Unit": "pixel"}
+    info["RegionList"] = [*kept, *(region_entry(r) for r in regions)]
+    return info
+
+
+def _region_list(info: Mapping[str, Any] | None) -> list[dict[str, Any]]:
+    raw: Any = (info or {}).get("RegionList", [])
+    items: list[Any] = raw if isinstance(raw, list) else [raw]  # pyright: ignore[reportUnknownVariableType]
+    return [dict(r) for r in items if isinstance(r, Mapping)]  # pyright: ignore[reportUnknownArgumentType]
+
+
+def _named_face(region: Mapping[str, Any]) -> bool:
+    name = region.get("Name")
+    named = isinstance(name, str | int | float) and str(name).strip() != ""
+    return named and str(region.get("Type", "")).lower() == "face"
+
+
+def file_regions(info: Mapping[str, Any] | None) -> list[dict[str, Any]]:
+    """The file's named face regions, as `regions` holds them."""
+    found: list[dict[str, Any]] = []
+    for region in _region_list(info):
+        area = region.get("Area")
+        if not _named_face(region) or not isinstance(area, Mapping):
+            continue
+        try:
+            box = {k.lower(): round(float(area[k]), 6) for k in ("X", "Y", "W", "H")}  # pyright: ignore[reportUnknownArgumentType]
+        except (KeyError, TypeError, ValueError):
+            continue
+        found.append({"name": str(region["Name"]).strip(), **box})
+    return found
 
 
 def _list_args(tag: str, items: Sequence[str]) -> list[str]:
@@ -106,10 +214,33 @@ def _list_args(tag: str, items: Sequence[str]) -> list[str]:
     return [f"-{tag}={item}" for item in items] if items else [f"-{tag}="]
 
 
-def read_fields(writer: MetadataWriter, path: Path) -> dict[Field, list[str]]:
+def read_fields(writer: MetadataWriter, path: Path) -> dict[Field, list[Any]]:
     """The file's current values of every field."""
-    tags = writer.read(path, [*KEYWORD_TAGS, REVIEWED_TAG])
-    return {Field.TAGS: list(keywords(tags)), Field.REVIEWED: list(reviewed_kinds(tags))}
+    return read_state(writer, path)[0]
+
+
+def read_state(
+    writer: MetadataWriter, path: Path
+) -> tuple[dict[Field, list[Any]], dict[str, Any] | None]:
+    """The file's current values of every field, and its whole `RegionInfo`."""
+    tags = writer.read(path, [*KEYWORD_TAGS, REVIEWED_TAG, PEOPLE_TAG, REGION_TAG])
+    infos: list[Mapping[str, Any]] = [
+        v  # pyright: ignore[reportUnknownVariableType]
+        for v in values(tags, REGION_TAG)
+        if isinstance(v, Mapping)
+    ]
+    info = dict(infos[0]) if infos else None
+    people: list[str] = []
+    for value in values(tags, PEOPLE_TAG):
+        listed: list[Any] = value if isinstance(value, list) else [value]  # pyright: ignore[reportUnknownVariableType]
+        people += [str(name).strip() for name in listed if str(name).strip()]
+    fields: dict[Field, list[Any]] = {
+        Field.TAGS: list(keywords(tags)),
+        Field.REVIEWED: list(reviewed_kinds(tags)),
+        Field.PEOPLE: list(dict.fromkeys(people)),
+        Field.REGIONS: file_regions(info),
+    }
+    return fields, info
 
 
 def apply(
@@ -130,6 +261,7 @@ def apply(
         if item is None:
             return  # deleted, and its writes with it
         relative, status = item.path, item.status
+        stored_size = _stored_size(item)
         pending = _pending(session, job.item_id)
         asked = [(w.id, _fields(w.fields)) for w in pending]
     if not asked:
@@ -141,15 +273,23 @@ def apply(
         _finish(sessions, [i for i, _ in asked], {}, WriteStatus.ERROR, None)
         return
 
-    current = read_fields(writer, path)
+    current, region_info = read_state(writer, path)
     # Each write's before is the value the writes ahead of it leave, so the log reads
     # as a sequence even when they're made together.
     logs: dict[int, tuple[dict[str, Any], dict[str, Any]]] = {}
-    final: dict[Field, list[str]] = {}
+    final: dict[Field, list[Any]] = {}
     for write_id, fields in asked:
         before: dict[str, Any] = {}
         after: dict[str, Any] = {}
-        for name, value in fields.items():
+        dropped = set(fields.get(Field.PEOPLE_DROPPED, []))
+        for name, asked_value in fields.items():
+            if name == Field.PEOPLE_DROPPED:
+                continue
+            value = asked_value
+            if name == Field.PEOPLE:
+                # The file's names, but those dropped, then the write's.
+                kept = [n for n in current[name] if n not in dropped]
+                value = list(dict.fromkeys([*kept, *asked_value]))
             if not _same(current[name], value):
                 before[name], after[name] = current[name], value
             current[name] = value
@@ -163,7 +303,12 @@ def apply(
         return
     if changed:
         try:
-            writer.write(path, exiftool_args(container(relative), changed))
+            info = (
+                merged_region_info(region_info, changed[Field.REGIONS], stored_size)
+                if Field.REGIONS in changed
+                else None
+            )
+            writer.write(path, exiftool_args(container(relative), changed, info))
         except Exception:
             _finish(sessions, list(logs), logs, WriteStatus.ERROR, None)
             raise
@@ -192,13 +337,28 @@ def _pending(session: Session, item_id: int) -> list[MetadataWrite]:
     )
 
 
-def _fields(raw: Mapping[str, Any]) -> dict[Field, list[str]]:
-    return {Field(name): [str(v) for v in value] for name, value in raw.items()}
+def _fields(raw: Mapping[str, Any]) -> dict[Field, list[Any]]:
+    return {
+        Field(name): list(value) if Field(name) == Field.REGIONS else [str(v) for v in value]
+        for name, value in raw.items()
+    }
 
 
-def _same(a: Sequence[str], b: Sequence[str]) -> bool:
-    # Tag order isn't meaningful, and exiftool may not keep it in every container.
-    return sorted(a) == sorted(b)
+def _same(a: Sequence[Any], b: Sequence[Any]) -> bool:
+    # Order isn't meaningful, and exiftool may not keep it in every container.
+    return sorted(map(repr, a)) == sorted(map(repr, b))
+
+
+_SIDEWAYS = frozenset({5, 6, 7, 8})
+
+
+def _stored_size(item: Item) -> tuple[int, int] | None:
+    """A photo's width and height as stored, before its EXIF orientation."""
+    if item.width is None or item.height is None:
+        return None
+    if item.orientation in _SIDEWAYS:
+        return item.height, item.width
+    return item.width, item.height
 
 
 def _changed(logs: Mapping[int, tuple[dict[str, Any], dict[str, Any]]], name: Field) -> bool:
