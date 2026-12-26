@@ -2,10 +2,13 @@
 §6.9 step 4).
 
 Each face with an embedding and no person, not marked "not a face", is compared
-with every labelled face (one with a person, ignored people included, so a stranger
-someone ignored stays hidden). Its `NEIGHBOURS` nearest labelled faces, by cosine
-similarity, vote by person, each with its similarity, and the person with the most
-wins. How alike the face is to them is its similarity to the nearest of their faces.
+with every face a person labelled: named on a card, confirmed, named by hand, or
+named in its file (`assigned_by` anything but `recognition`), ignored people
+included, so a stranger someone ignored stays hidden. Faces recognition labelled
+itself don't vote, so a wrong guess can't lead to more of them. Its `NEIGHBOURS`
+nearest labelled faces, by cosine similarity, vote by person, each with its
+similarity, and the person with the most wins. How alike the face is to them is
+its similarity to the nearest of their faces.
 
 - At or above `FACE_MATCH_THRESHOLD` it's given the person, with `assigned_by =
   recognition` and no actor, and its file gets a write of its people
@@ -104,6 +107,10 @@ def recognize(
                 Face.person_id.is_not(None),
                 Face.embedding.is_not(None),
                 Face.rejected_at.is_(None),
+                sa.or_(
+                    Face.assigned_by.is_(None),
+                    Face.assigned_by != FaceAssignment.RECOGNITION,
+                ),
             )
         ).all()
         unassigned_rows = session.execute(

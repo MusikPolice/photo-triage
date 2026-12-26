@@ -288,3 +288,21 @@ def test_the_worker_recognizes_before_it_clusters(
     last_face = max(j.finished_at for j in jobs[Stage.FACES] if j.finished_at is not None)
     assert recognition.started_at is not None and clustering.started_at is not None
     assert last_face <= recognition.started_at <= clustering.started_at
+
+
+def test_faces_recognition_labelled_itself_don_t_vote(faces: Faces, migrated: Engine) -> None:
+    # Ada's one face, by hand; a face recognition gave Ada, which looks like the
+    # probe, but Ada's own face doesn't.
+    ada = faces.person("Ada")
+    a = unit(1)
+    faces.add(a, ada, by=FaceAssignment.MANUAL)
+    guessed = like(a, 0.3, 10)
+    faces.add(guessed, ada, by=FaceAssignment.RECOGNITION)
+    probe = faces.add(like(guessed, 0.95, 11))
+    assert float(a @ like(guessed, 0.95, 11)) < BORDERLINE
+
+    _run(migrated)
+
+    # Only Ada's own face votes, and the probe isn't like it.
+    found = faces.get(probe)
+    assert (found.person_id, found.candidate_person_id) == (None, None)
