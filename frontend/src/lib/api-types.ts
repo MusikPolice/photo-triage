@@ -238,6 +238,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/faces/unname": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Unname Faces
+     * @description Un-name the faces ("Not NAME"), back to one card.
+     */
+    post: operations["unname_faces_api_faces_unname_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/faces/{face_id}/crop": {
     parameters: {
       query?: never;
@@ -475,6 +495,87 @@ export interface paths {
     get: operations["person_items_api_people_items_get"];
     put?: never;
     post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/people/{person_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Person
+     * @description A named person and how many faces they have.
+     */
+    get: operations["person_api_people__person_id__get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/people/{person_id}/faces": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Person Faces
+     * @description A page of the person's faces, best detected first.
+     */
+    get: operations["person_faces_api_people__person_id__faces_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/people/{person_id}/rename": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Rename Person
+     * @description Rename the person. A name someone else has (ignoring case) merges them into
+     *     that person: their faces and clusters become theirs, and they're deleted.
+     */
+    post: operations["rename_person_api_people__person_id__rename_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/people/{person_id}/unname": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Unname Person
+     * @description Un-name all of the person's faces, back to one card, and delete the person.
+     */
+    post: operations["unname_person_api_people__person_id__unname_post"];
     delete?: never;
     options?: never;
     head?: never;
@@ -1208,6 +1309,15 @@ export interface components {
       /** Reviewer */
       reviewer: string;
     };
+    /** Renamed */
+    Renamed: {
+      /** Merged */
+      merged: boolean;
+      /** Name */
+      name: string;
+      /** Person Id */
+      person_id: number;
+    };
     /** SearchResults */
     SearchResults: {
       /** Floor */
@@ -1363,6 +1473,15 @@ export interface components {
       /** Quality Threshold */
       quality_threshold: number;
       weights: components["schemas"]["Weights"];
+    };
+    /** Unnamed */
+    Unnamed: {
+      /** Cluster Id */
+      cluster_id: number;
+      /** Faces */
+      faces: number;
+      /** Person Left */
+      person_left: boolean;
     };
     /** ValidationError */
     ValidationError: {
@@ -1886,6 +2005,53 @@ export interface operations {
       };
     };
   };
+  unname_faces_api_faces_unname_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["SelectedFaces"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Unnamed"];
+        };
+      };
+      /** @description No such face */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description A face has no person */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   crop_api_faces__face_id__crop_get: {
     parameters: {
       query?: never;
@@ -2310,6 +2476,165 @@ export interface operations {
         content: {
           "application/json": components["schemas"]["PersonItems"];
         };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  person_api_people__person_id__get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        person_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PersonSummary"];
+        };
+      };
+      /** @description No such person */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  person_faces_api_people__person_id__faces_get: {
+    parameters: {
+      query?: {
+        offset?: number;
+        limit?: number;
+      };
+      header?: never;
+      path: {
+        person_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": number[];
+        };
+      };
+      /** @description No such person */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  rename_person_api_people__person_id__rename_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        person_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["NameCluster"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Renamed"];
+        };
+      };
+      /** @description No such person */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  unname_person_api_people__person_id__unname_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        person_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Unnamed"];
+        };
+      };
+      /** @description No such person */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
       };
       /** @description Validation Error */
       422: {

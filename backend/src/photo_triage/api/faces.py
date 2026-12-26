@@ -20,8 +20,15 @@ actions on them, each recording its actor (plan §10).
   "Filters"). Search finds people's names in its query with `people_in_query`
   (plan §6.5 step 1).
 
-Naming a card, and marking a named face "not a face", queue a write of each changed
-file's people, face regions and keywords (`photo_triage.pipeline.people_writes`).
+- **A person** (`GET /api/people/{id}`, `…/faces`) is their faces, for the People
+  page's person view (#219). **Renaming** them to a name someone else has merges
+  them into that person. **Un-naming** a person, or selected faces of theirs, puts
+  the faces back as one card, shaped (with the actor) so clustering keeps them
+  together; a person left with no faces is deleted.
+
+Naming a card, renaming, un-naming, and marking a named face "not a face" queue a
+write of each changed file's people, face regions and keywords
+(`photo_triage.pipeline.people_writes`), dropping a name that left it.
 """
 
 import re
@@ -120,6 +127,22 @@ class Assigned(BaseModel):
 
 class Rejected(BaseModel):
     faces: int
+
+
+class Renamed(BaseModel):
+    person_id: int
+    """The person the faces are now: the one renamed, or the one merged into."""
+    name: str
+    merged: bool
+    """Whether the name was someone else's, so the two are now one."""
+
+
+class Unnamed(BaseModel):
+    cluster_id: int
+    """The card the faces went back to."""
+    faces: int
+    person_left: bool
+    """Whether the person still has faces; one with none is deleted."""
 
 
 def _sizes() -> sa.Subquery:
@@ -243,6 +266,159 @@ def person_items(
 ) -> PersonItems:
     """The items with every one of the people `ids` in them, for the person chips."""
     return PersonItems(item_ids=items_with_people(session, ids))
+
+
+@router.get("/people/{person_id}", responses={404: {"description": "No such person"}})
+def person(session: DbSession, person_id: int) -> PersonSummary:
+    """A named person and how many faces they have."""
+    found = _named(session, person_id)
+    count = session.scalar(
+        sa.select(sa.func.count())
+        .select_from(Face)
+        .where(Face.person_id == person_id, Face.rejected_at.is_(None))
+    )
+    assert found.name is not None
+    return PersonSummary(id=found.id, name=found.name, face_count=count or 0)
+
+
+@router.get("/people/{person_id}/faces", responses={404: {"description": "No such person"}})
+def person_faces(
+    session: DbSession,
+    person_id: int,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+) -> list[int]:
+    """A page of the person's faces, best detected first."""
+    _named(session, person_id)
+    return list(
+        session.scalars(
+            sa.select(Face.id)
+            .where(Face.person_id == person_id, Face.rejected_at.is_(None))
+            .order_by(sa.func.coalesce(Face.det_score, 0).desc(), Face.id)
+            .offset(offset)
+            .limit(limit)
+        )
+    )
+
+
+@router.post(
+    "/people/{person_id}/rename",
+    responses={404: {"description": "No such person"}},
+)
+def rename_person(
+    session: DbSession, person_id: int, body: NameCluster, actor: Actor, clock: AppClock
+) -> Renamed:
+    """Rename the person. A name someone else has (ignoring case) merges them into
+    that person: their faces and clusters become theirs, and they're deleted."""
+    with session.begin():
+        renamed = _named(session, person_id)
+        old = renamed.name
+        assert old is not None
+        other = session.scalar(
+            sa.select(Person).where(
+                sa.func.lower(Person.name) == body.name.lower(),
+                Person.ignored.is_(False),
+                Person.id != person_id,
+            )
+        )
+        items = list(
+            session.scalars(sa.select(Face.item_id).where(Face.person_id == person_id).distinct())
+        )
+        if other is None:
+            renamed.name = body.name
+            target = renamed
+        else:
+            session.execute(
+                sa.update(Face).where(Face.person_id == person_id).values(person_id=other.id)
+            )
+            session.execute(
+                sa.update(FaceCluster)
+                .where(FaceCluster.person_id == person_id)
+                .values(person_id=other.id)
+            )
+            session.delete(renamed)
+            target = other
+        session.flush()
+        if body.name != old:
+            dropped = {item_id: {old} for item_id in items}
+            queue_people_writes(
+                session, JobQueue(clock), items, dropped=dropped, actor=actor, now=clock()
+            )
+        assert target.name is not None
+        return Renamed(person_id=target.id, name=target.name, merged=other is not None)
+
+
+@router.post("/people/{person_id}/unname", responses={404: {"description": "No such person"}})
+def unname_person(session: DbSession, person_id: int, actor: Actor, clock: AppClock) -> Unnamed:
+    """Un-name all of the person's faces, back to one card, and delete the person."""
+    with session.begin():
+        _named(session, person_id)
+        faces = list(
+            session.scalars(
+                sa.select(Face).where(Face.person_id == person_id, Face.rejected_at.is_(None))
+            )
+        )
+        return _unname(session, faces, actor, clock)
+
+
+@router.post(
+    "/faces/unname",
+    responses={404: {"description": "No such face"}, 409: {"description": "A face has no person"}},
+)
+def unname_faces(session: DbSession, body: SelectedFaces, actor: Actor, clock: AppClock) -> Unnamed:
+    """Un-name the faces ("Not NAME"), back to one card."""
+    with session.begin():
+        faces = _faces(session, body.face_ids)
+        if any(f.person_id is None or f.rejected_at is not None for f in faces):
+            raise HTTPException(409, "Only named faces can be un-named")
+        return _unname(session, faces, actor, clock)
+
+
+def _unname(session: Session, faces: list[Face], actor: str, clock: AppClock) -> Unnamed:
+    """Take the faces' person off them, into one new shaped card; delete a person
+    left with no faces, and clusters left empty. Queue the files' writes."""
+    if not faces:
+        raise HTTPException(409, "The person has no faces")
+    names = {
+        p.id: p.name
+        for p in session.scalars(
+            sa.select(Person).where(Person.id.in_({f.person_id for f in faces}))
+        )
+    }
+    dropped: dict[int, set[str]] = {}
+    for face in faces:
+        if (name := names.get(face.person_id)) is not None:  # pyright: ignore[reportArgumentType]
+            dropped.setdefault(face.item_id, set()).add(name)
+    sources = sorted({f.cluster_id for f in faces if f.cluster_id is not None})
+    people = sorted({f.person_id for f in faces if f.person_id is not None})
+    card = FaceCluster(created_at=clock(), actor=actor)
+    session.add(card)
+    session.flush()
+    for face in faces:
+        face.person_id = face.assigned_by = face.actor = None
+        face.cluster_id = card.id
+    session.flush()
+    left = set(
+        session.scalars(sa.select(Face.person_id).where(Face.person_id.in_(people)).distinct())
+    )
+    for person_id in people:
+        if person_id not in left:
+            session.execute(sa.delete(Person).where(Person.id == person_id))
+    held = sa.select(Face.cluster_id).where(Face.cluster_id.in_(sources))
+    session.execute(
+        sa.delete(FaceCluster).where(FaceCluster.id.in_(sources), FaceCluster.id.not_in(held))
+    )
+    queue_people_writes(
+        session, JobQueue(clock), dropped, dropped=dropped, actor=actor, now=clock()
+    )
+    return Unnamed(cluster_id=card.id, faces=len(faces), person_left=bool(left))
+
+
+def _named(session: Session, person_id: int) -> Person:
+    found = session.get(Person, person_id)
+    if found is None or found.ignored or found.name is None:
+        raise HTTPException(404, f"No person {person_id}")
+    return found
 
 
 def items_with_people(session: Session, person_ids: list[int]) -> list[int]:
