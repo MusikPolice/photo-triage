@@ -33,6 +33,7 @@ who is labelled (naming or ignoring a card, a merge, an un-naming, rejecting a n
 face) queue recognition too (`photo_triage.worker.recognize_schedule.queue_now`).
 """
 
+import logging
 import re
 import unicodedata
 from pathlib import Path
@@ -66,6 +67,8 @@ from photo_triage.pipeline.thumbnails import Thumbnail, thumbnail_path
 from photo_triage.settings import Settings
 from photo_triage.worker import recognize_schedule
 from photo_triage.worker.queue import JobQueue
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -140,6 +143,32 @@ class Renamed(BaseModel):
     name: str
     merged: bool
     """Whether the name was someone else's, so the two are now one."""
+
+
+class PersonColouring(BaseModel):
+    people: list[PersonSummary]
+    """The people coloured, in their colour's order: those in the most items. Their
+    `face_count` is the items they're in."""
+    item_ids: list[int]
+    person_ids: list[int]
+    """Each item's person, by position: the coloured person with the most faces in
+    it, the one in more items on a tie."""
+
+
+class AssignFaces(BaseModel):
+    item_ids: Annotated[list[int], Field(min_length=1, max_length=10_000)]
+    person_id: int
+
+
+class AssignSkipped(BaseModel):
+    id: int
+    reason: str
+
+
+class AssignedFaces(BaseModel):
+    assigned: list[int]
+    """Items whose one unassigned face was given the person."""
+    skipped: list[AssignSkipped]
 
 
 class Suggestion(BaseModel):
@@ -279,6 +308,44 @@ def person_items(
     return PersonItems(item_ids=items_with_people(session, ids))
 
 
+@router.get("/people/colouring")
+def colouring(session: DbSession) -> PersonColouring:
+    """Who colours each item when the map is coloured by person: the people in the
+    most items, and each of their items' person among them. The rest are grey."""
+    counted = session.execute(
+        sa.select(Person.id, Person.name, sa.func.count(sa.distinct(Face.item_id)).label("n"))
+        .join(Face, Face.person_id == Person.id)
+        .join(Item, Item.id == Face.item_id)
+        .where(
+            Person.ignored.is_(False),
+            Person.name.is_not(None),
+            Face.rejected_at.is_(None),
+            Item.status == ItemStatus.ACTIVE,
+        )
+        .group_by(Person.id)
+        .order_by(sa.desc("n"), Person.id)
+        .limit(COLOURED_PEOPLE)
+    ).all()
+    top = [PersonSummary(id=pid, name=name, face_count=n) for pid, name, n in counted if name]
+    rank = {p.id: n for n, p in enumerate(top)}
+    best: dict[int, tuple[int, int]] = {}  # item -> (faces, -rank) of its person so far
+    chosen: dict[int, int] = {}
+    if rank:
+        rows = session.execute(
+            sa.select(Face.item_id, Face.person_id, sa.func.count())
+            .where(Face.person_id.in_(list(rank)), Face.rejected_at.is_(None))
+            .group_by(Face.item_id, Face.person_id)
+        ).all()
+        for item_id, person_id, faces in rows:
+            if person_id is None:
+                continue  # by the query, never
+            key = (faces, -rank[person_id])
+            if item_id not in best or key > best[item_id]:
+                best[item_id], chosen[item_id] = key, person_id
+    items = sorted(chosen)
+    return PersonColouring(people=top, item_ids=items, person_ids=[chosen[i] for i in items])
+
+
 @router.get("/people/{person_id}", responses={404: {"description": "No such person"}})
 def person(session: DbSession, person_id: int) -> PersonSummary:
     """A named person and how many faces they have."""
@@ -313,6 +380,52 @@ def person_faces(
 
 
 MAX_SUGGESTIONS = 5
+COLOURED_PEOPLE = 3
+"""People the map colours by person: the categorical palette's three slots that stay
+apart on a scatter for colour-blind readers too (dataviz reference palette)."""
+
+
+@router.post("/faces/assign", responses={404: {"description": "No such person"}})
+def assign_faces(
+    session: DbSession, body: AssignFaces, actor: Actor, clock: AppClock
+) -> AssignedFaces:
+    """Assign the person to the items' faces, from the map's lasso: an item with one
+    unassigned face gets it; one with none or several is skipped, saying why."""
+    assigned: list[int] = []
+    skipped: list[AssignSkipped] = []
+    with session.begin():
+        person = session.get(Person, body.person_id)
+        if person is None or person.ignored or person.name is None:
+            raise HTTPException(404, f"No person {body.person_id}")
+        ids = list(dict.fromkeys(body.item_ids))
+        open_faces: dict[int, list[Face]] = {}
+        for start in range(0, len(ids), 500):
+            chunk = ids[start : start + 500]
+            for face in session.scalars(
+                sa.select(Face).where(Face.item_id.in_(chunk), *_TO_LABEL).order_by(Face.id)
+            ):
+                open_faces.setdefault(face.item_id, []).append(face)
+        for item_id in ids:
+            faces = open_faces.get(item_id, [])
+            if len(faces) == 1:
+                faces[0].person_id = person.id
+                faces[0].assigned_by = FaceAssignment.MANUAL
+                faces[0].actor = actor
+                faces[0].candidate_person_id = faces[0].candidate_similarity = None
+                assigned.append(item_id)
+            elif not faces:
+                skipped.append(AssignSkipped(id=item_id, reason="no face to name"))
+            else:
+                skipped.append(
+                    AssignSkipped(id=item_id, reason=f"{len(faces)} faces to name, not one")
+                )
+        session.flush()
+        if assigned:
+            queue = JobQueue(clock)
+            queue_people_writes(session, queue, assigned, actor=actor, now=clock())
+            recognize_schedule.queue_now(session, queue)
+    logger.info("%s assigned %s to %d items", actor, person.name, len(assigned))
+    return AssignedFaces(assigned=assigned, skipped=skipped)
 
 
 @router.get("/people/{person_id}/suggestions", responses={404: {"description": "No such person"}})

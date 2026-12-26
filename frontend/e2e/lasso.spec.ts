@@ -1,9 +1,14 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 
 import type { components } from "../src/lib/api-types";
-import { insidePolygon, type Vertex } from "../src/lib/lasso";
 import type { TrashPage } from "../src/lib/trash";
-import { mapState, pagePosition, waitUntilProcessed, type MapHook } from "./stack";
+import {
+  lassoBelowPanels,
+  mapState,
+  pagePosition,
+  waitUntilProcessed,
+  type MapHook,
+} from "./stack";
 
 type WriteLog = components["schemas"]["WriteLog"];
 
@@ -23,44 +28,6 @@ async function openMap(page: Page, request: APIRequestContext): Promise<void> {
   await waitUntilProcessed(request);
   await page.goto("/");
   await expect.poll(async () => (await mapState(page)).visible.length).toBeGreaterThan(0);
-}
-
-/** Lasso the map below the panels, as a concave outline with a notch cut into its
- * top, and return what the hook's positions say it holds. */
-async function lassoBelowPanels(page: Page): Promise<number[]> {
-  await page.getByRole("button", { name: "Lasso" }).click();
-  await expect(page.getByRole("button", { name: "Lasso" })).toHaveAttribute("aria-pressed", "true");
-  const map = await page.locator(".map").boundingBox();
-  const panel = await page.locator(".panel").boundingBox();
-  if (map === null || panel === null) throw new Error("No map");
-  const [left, right] = [map.x + 10, map.x + map.width - 10];
-  const top = panel.y + panel.height + 10;
-  const bottom = map.y + map.height - 10;
-  const middle = (left + right) / 2;
-  const outline: Vertex[] = [
-    [left, top],
-    [middle - 40, top],
-    [middle, (top + bottom) / 2],
-    [middle + 40, top],
-    [right, top],
-    [right, bottom],
-    [left, bottom],
-  ];
-
-  const inside: number[] = [];
-  for (const id of (await mapState(page)).visible) {
-    const at = await pagePosition(page, id);
-    if (at !== null && insidePolygon(at[0], at[1], outline)) inside.push(id);
-  }
-  expect(inside.length).toBeGreaterThan(0);
-
-  const [start, ...rest] = outline;
-  if (start === undefined) throw new Error("No outline");
-  await page.mouse.move(...start);
-  await page.mouse.down();
-  for (const [x, y] of [...rest, start]) await page.mouse.move(x, y, { steps: 8 });
-  await page.mouse.up();
-  return inside.sort((a, b) => a - b);
 }
 
 test.describe("on desktop", () => {

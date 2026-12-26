@@ -192,6 +192,42 @@ export function editDistance(a: string, b: string, limit: number): number {
   return Math.min(rows[a.length]?.[b.length] ?? limit + 1, limit + 1);
 }
 
+export type PersonColouring = Schemas["PersonColouring"];
+export type AssignedFaces = Schemas["AssignedFaces"];
+
+/** Who colours the map by person (`map-colours`). */
+export function getColouring(fetchFn: typeof fetch = fetch): Promise<PersonColouring> {
+  return getJson<PersonColouring>("/people/colouring", fetchFn);
+}
+
+/** Assign the person to the items' faces, from the lasso: each item's one face to
+ * name, if it has exactly one. */
+export function assignFaces(
+  itemIds: number[],
+  personId: number,
+  fetchFn: typeof fetch = fetch,
+): Promise<AssignedFaces> {
+  return postJson<AssignedFaces>("/faces/assign", fetchFn, {
+    item_ids: itemIds,
+    person_id: personId,
+  });
+}
+
+/** What a lasso assignment did, for people: "Assigned Ada to 3 items. 2 skipped:
+ * no face to name (1), 2 faces to name, not one (1)." */
+export function assignedSummary(name: string, result: AssignedFaces): string {
+  const items = (n: number) => `${String(n)} ${n === 1 ? "item" : "items"}`;
+  const parts = [`Assigned ${name} to ${items(result.assigned.length)}.`];
+  if (result.skipped.length > 0) {
+    const reasons = new Map<string, number>();
+    for (const skip of result.skipped)
+      reasons.set(skip.reason, (reasons.get(skip.reason) ?? 0) + 1);
+    const why = [...reasons].map(([reason, n]) => `${reason} (${String(n)})`).join(", ");
+    parts.push(`${String(result.skipped.length)} skipped: ${why}.`);
+  }
+  return parts.join(" ");
+}
+
 /** The people whose names match what's typed, for the name field: those starting
  * with it first, then those with a word starting with it, ignoring case and
  * accents, each by name. Nothing typed offers no one. */
