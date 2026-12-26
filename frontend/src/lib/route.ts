@@ -7,6 +7,7 @@
 export const ROUTE_HREF = {
   home: "/",
   activity: "/activity",
+  confirm: "/people/confirm",
   duplicates: "/duplicates",
   people: "/people",
   quality: "/quality",

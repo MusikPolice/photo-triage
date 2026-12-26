@@ -1,5 +1,6 @@
 <script lang="ts">
   import Activity from "./Activity.svelte";
+  import Confirm from "./Confirm.svelte";
   import Duplicates from "./Duplicates.svelte";
   import Home from "./Home.svelte";
   import People from "./People.svelte";
@@ -88,8 +89,10 @@
       href={ROUTE_HREF.duplicates}
       aria-current={route === "duplicates" ? "page" : undefined}>Duplicates</a
     >
-    <a class="link" href={ROUTE_HREF.people} aria-current={route === "people" ? "page" : undefined}
-      >People</a
+    <a
+      class="link"
+      href={ROUTE_HREF.people}
+      aria-current={route === "people" || route === "confirm" ? "page" : undefined}>People</a
     >
     <a
       class="link"
@@ -109,6 +112,8 @@
     <Home {feed} {openItem} onOpen={openLightbox} onClose={closeLightbox} />
   {:else if route === "activity"}
     <Activity {feed} />
+  {:else if route === "confirm"}
+    <Confirm />
   {:else if route === "duplicates"}
     <Duplicates />
   {:else if route === "people"}

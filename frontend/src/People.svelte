@@ -33,6 +33,8 @@
     type Suggestion,
   } from "./lib/people";
   import { toggled } from "./lib/trash";
+  import { getConfirmCount, toConfirm } from "./lib/confirm";
+  import { ROUTE_HREF } from "./lib/route";
   import PersonView from "./PersonView.svelte";
 
   interface Props {
@@ -45,6 +47,8 @@
   const personId = $derived(personFromSearch(search));
 
   let cards = $state.raw<ClusterCard[]>([]);
+  /** Faces waiting in the confirmation queue. */
+  let confirming = $state(0);
   let total = $state(0);
   let people = $state.raw<PersonSummary[]>([]);
   let loaded = $state(false);
@@ -112,6 +116,7 @@
       cards = [...(more ? cards : []), ...page.clusters.filter((card) => !known.has(card.id))];
       total = page.total;
       people = named;
+      if (!more) confirming = await getConfirmCount().catch(() => 0);
     } catch (error) {
       failure = error instanceof Error ? error.message : String(error);
     } finally {
@@ -263,6 +268,10 @@
           >
         </div>
       </section>
+    {/if}
+
+    {#if confirming > 0}
+      <p class="confirm-link"><a href={ROUTE_HREF.confirm}>{toConfirm(confirming)}</a></p>
     {/if}
 
     <section aria-labelledby="named">
@@ -498,6 +507,11 @@
     border-radius: 0.375rem;
     background: var(--header-bg);
     font-size: 0.875rem;
+  }
+
+  .confirm-link {
+    margin: 0 0 1.25rem;
+    font-weight: 600;
   }
 
   .ask {
