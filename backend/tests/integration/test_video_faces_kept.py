@@ -107,7 +107,9 @@ def test_a_named_video_face_is_on_a_new_frame_after_sampling_again(
     new_frames = _frames(pipeline.engine, video)
     assert len(new_frames) == 3
     faces = _faces(pipeline.engine, video)
-    [kept] = [f for f in faces if f.person_id is not None]
+    # Recognition gives the other faces Ada too, the fake's vectors being alike;
+    # the face named by hand is the one kept.
+    [kept] = [f for f in faces if f.assigned_by == FaceAssignment.MANUAL]
     # The same face, by id, with its person and how it got it, on a new frame.
     assert kept.id == named
     assert kept.frame_id in new_frames
