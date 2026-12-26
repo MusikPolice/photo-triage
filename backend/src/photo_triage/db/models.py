@@ -242,6 +242,8 @@ class Face(Base):
             "cluster_id",
             "item_id",
         ),
+        # The confirmation queue: the faces with a candidate person.
+        sa.Index("ix_faces_candidate_person_id", "candidate_person_id"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -276,6 +278,13 @@ class Face(Base):
     """When someone said it isn't a face. It's then hidden, never clustered or
     recognised, and kept so the `faces` stage doesn't find it again."""
     rejected_by: Mapped[str | None] = mapped_column(sa.String(255))
+    candidate_person_id: Mapped[int | None] = mapped_column(
+        sa.ForeignKey("people.id", ondelete="SET NULL")
+    )
+    """Who recognition thinks an unassigned face may be, in the borderline band, for
+    the confirmation queue (plan §6.9 step 4). Recomputed on each run."""
+    candidate_similarity: Mapped[float | None] = mapped_column(sa.Float)
+    """How alike it is to `candidate_person_id`'s nearest faces: cosine, 0 to 1."""
 
 
 class Embedding(Base):

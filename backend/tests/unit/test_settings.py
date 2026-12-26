@@ -46,6 +46,8 @@ PUBLIC_SETTINGS = {
     "face_min_size",
     "face_detection_threshold",
     "face_cluster_min_size",
+    "face_match_threshold",
+    "face_match_borderline",
     "trash_retention_days",
     "exif_writes_enabled",
     "worker_noop_stage",

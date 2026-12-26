@@ -16,6 +16,7 @@ from numpy.typing import NDArray
 from photo_triage.ml.faces import DETECTOR_FILE, InsightFaces, pack_dir
 from photo_triage.pipeline.face_clusters import labels
 from photo_triage.pipeline.faces import kept, open_upright
+from photo_triage.pipeline.recognize import best_matches
 from photo_triage.settings import DEFAULT_MODELS_DIR, Settings
 
 pytestmark = pytest.mark.models
@@ -124,3 +125,31 @@ def test_each_persons_faces_land_in_one_cluster(found: dict[str, NDArray[np.floa
         assert len(mine) == 1, person
         assert by_cluster[mine[0]] == {person}, person
     assert by_cluster[clusters[names.index(("background-face", 0))]] == {"background"}
+
+
+def test_with_one_photo_of_each_person_labelled_their_others_are_recognised(
+    found: dict[str, NDArray[np.float32]],
+) -> None:
+    labels = {"williams": "williams-2004", "whitson": "whitson-2001", "wilmore": "wilmore-2014"}
+    people = {name: n for n, name in enumerate(PEOPLE)}
+    labelled = np.stack([found[stem][0] for stem in labels.values()]).astype(np.float32)
+    ids = np.array([people[p] for p in labels], np.int64)
+    rest = [
+        (stem, i)
+        for stem, vectors in found.items()
+        for i in range(len(vectors))
+        if stem not in labels.values() and stem != PROFILE
+    ]
+    matches = best_matches(
+        np.stack([found[stem][i] for stem, i in rest]).astype(np.float32), labelled, ids
+    )
+    for (stem, i), match in zip(rest, matches, strict=True):
+        assert match is not None, stem
+        person = (
+            ("wilmore", "williams")[i] if stem == "wilmore-williams-2024" else stem.split("-")[0]
+        )
+        if person in people:
+            assert match.person_id == people[person], stem
+            assert match.similarity >= DEFAULTS.face_match_threshold, (stem, match.similarity)
+        else:  # the background stranger is nobody's
+            assert match.similarity < DEFAULTS.face_match_borderline, (stem, match.similarity)

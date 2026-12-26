@@ -51,6 +51,8 @@ class Stage(StrEnum):
     FACE_CLUSTERS = "face_clusters"
     """Groups the faces with no person, once `faces` has nothing left to do."""
     RECOGNIZE = "recognize"
+    """Gives unassigned faces the people they look like, once `faces` has nothing
+    left to do or the labels change."""
     LAYOUT = "layout"
     DUPLICATES = "duplicates"
     PURGE = "purge"
@@ -100,6 +102,7 @@ BATCH_STAGES = frozenset(
         Stage.LAYOUT,
         Stage.DUPLICATES,
         Stage.FACE_CLUSTERS,
+        Stage.RECOGNIZE,
         Stage.PURGE,
         Stage.ATLASES,
         Stage.NOOP,

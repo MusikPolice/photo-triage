@@ -362,7 +362,9 @@ faces
   id, item_id, frame_id (nullable), cluster_id, person_id,
   bbox_x, bbox_y, bbox_w, bbox_h (normalized), det_score,
   embedding (blob), source (detected | imported), assigned_by (cluster | recognition | manual), actor,
-  rejected_at, rejected_by         -- "not a face": hidden, and not found again
+  rejected_at, rejected_by,        -- "not a face": hidden, and not found again
+  candidate_person_id,             -- recognition's borderline match, for the
+  candidate_similarity             --   confirmation queue (§6.9 step 4)
 
 tags
   item_id, tag, source (llm | user | imported), model, created_at, actor
@@ -425,7 +427,8 @@ Environment variables, documented in `.env.example`:
 | `FACE_MIN_SIZE` | `40` | Minimum face size in pixels |
 | `FACE_DETECTION_THRESHOLD` | `0.5` | Detection score below which a face is dropped (§6.9) |
 | `FACE_CLUSTER_MIN_SIZE` | `3` | Fewest faces that make a cluster; fewer are clusters of one (§6.9) |
-| `FACE_MATCH_THRESHOLD` | *(tbd)* | Recognition distance threshold |
+| `FACE_MATCH_THRESHOLD` | `0.4` | Cosine similarity to a labelled person's faces at which recognition assigns a face (§6.9) |
+| `FACE_MATCH_BORDERLINE` | `0.3` | Bottom of the band below the threshold whose faces go to the confirmation queue (§6.9) |
 | `VIDEO_SAMPLE_FRAMES` | `5` | Frames sampled per video |
 | `THUMBNAIL_SIZE` | `400` | Long-edge thumbnail size |
 | `TRASH_RETENTION_DAYS` | `30` | Days before trashed files are purged |

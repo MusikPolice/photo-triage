@@ -1,0 +1,290 @@
+"""Recognition (plan §6.9 step 4): unassigned faces given the person they look like,
+borderline ones marked for confirmation, labelled faces never changed, and the job
+queued after detection and after the labels change."""
+
+import datetime as dt
+from pathlib import Path
+
+import numpy as np
+import pytest
+import sqlalchemy as sa
+from numpy.typing import NDArray
+from sqlalchemy.engine import Engine
+from sqlalchemy.orm import Session, sessionmaker
+from starlette.testclient import TestClient
+from test_embeddings import Pipeline
+
+from photo_triage.api.app import create_app
+from photo_triage.db.models import (
+    Face,
+    FaceAssignment,
+    FaceCluster,
+    FaceSource,
+    Item,
+    Job,
+    JobStatus,
+    MediaType,
+    MetadataWrite,
+    Person,
+)
+from photo_triage.files import ExifTool
+from photo_triage.pipeline.embed import to_blob
+from photo_triage.pipeline.recognize import best_matches, recognize
+from photo_triage.settings import Settings
+from photo_triage.worker.queue import JobQueue, Stage
+
+NOW = dt.datetime(2026, 12, 26, 12, tzinfo=dt.UTC)
+DIM = 512
+THRESHOLD, BORDERLINE = 0.4, 0.3
+
+
+def unit(*weights: float) -> NDArray[np.float32]:
+    v = np.zeros(DIM, np.float32)
+    v[: len(weights)] = weights
+    return v / np.linalg.norm(v)
+
+
+def like(base: NDArray[np.float32], similarity: float, axis: int) -> NDArray[np.float32]:
+    """A unit vector `similarity` alike to the unit `base`, off along `axis`."""
+    other = np.zeros(DIM, np.float32)
+    other[axis] = 1.0
+    other -= (other @ base) * base
+    other /= np.linalg.norm(other)
+    return (similarity * base + np.sqrt(1 - similarity**2) * other).astype(np.float32)
+
+
+class Faces:
+    def __init__(self, engine: Engine) -> None:
+        self.engine = engine
+        self.n = 0
+
+    def person(self, name: str | None, *, ignored: bool = False) -> int:
+        with Session(self.engine) as session, session.begin():
+            person = Person(name=name, ignored=ignored, created_at=NOW, actor="test")
+            session.add(person)
+            session.flush()
+            return person.id
+
+    def add(
+        self,
+        vector: NDArray[np.float32],
+        person_id: int | None = None,
+        *,
+        by: FaceAssignment | None = None,
+        source: FaceSource = FaceSource.DETECTED,
+        cluster_id: int | None = None,
+    ) -> int:
+        self.n += 1
+        with Session(self.engine) as session, session.begin():
+            item = Item(
+                content_hash=f"{self.n:064x}",
+                path=f"photos/{self.n}.jpg",
+                media_type=MediaType.PHOTO,
+                file_size_bytes=1,
+                file_mtime_ns=0,
+                first_seen_at=NOW,
+                last_seen_at=NOW,
+            )
+            session.add(item)
+            session.flush()
+            face = Face(
+                item_id=item.id,
+                person_id=person_id,
+                assigned_by=by or (FaceAssignment.MANUAL if person_id else None),
+                bbox_x=0.4,
+                bbox_y=0.3,
+                bbox_w=0.2,
+                bbox_h=0.2,
+                det_score=0.9,
+                embedding=to_blob(vector),
+                source=source,
+                cluster_id=cluster_id,
+            )
+            session.add(face)
+            session.flush()
+            return face.id
+
+    def get(self, face_id: int) -> Face:
+        with Session(self.engine) as session:
+            face = session.get(Face, face_id)
+            assert face is not None
+            return face
+
+
+@pytest.fixture
+def faces(migrated: Engine) -> Faces:
+    return Faces(migrated)
+
+
+def _run(engine: Engine) -> None:
+    recognize(sessionmaker(engine), JobQueue(lambda: NOW), THRESHOLD, BORDERLINE, NOW)
+
+
+def test_near_faces_are_assigned_borderline_ones_marked_and_far_ones_left(
+    faces: Faces, migrated: Engine
+) -> None:
+    ada = faces.person("Ada")
+    a = unit(1)
+    for n in range(3):
+        faces.add(like(a, 0.9, 10 + n), ada)
+    near = faces.add(like(a, 0.8, 20))
+    borderline = faces.add(like(a, 0.35, 21))
+    far = faces.add(like(a, 0.05, 22))
+
+    _run(migrated)
+
+    assigned = faces.get(near)
+    assert (assigned.person_id, assigned.assigned_by, assigned.actor) == (
+        ada,
+        FaceAssignment.RECOGNITION,
+        None,
+    )
+    marked = faces.get(borderline)
+    assert marked.person_id is None
+    assert marked.candidate_person_id == ada
+    assert marked.candidate_similarity is not None
+    assert BORDERLINE <= marked.candidate_similarity < THRESHOLD
+    untouched = faces.get(far)
+    assert (untouched.person_id, untouched.candidate_person_id) == (None, None)
+    # The assigned face's file gets a write of its people.
+    with Session(migrated) as session:
+        writes = session.scalars(sa.select(MetadataWrite)).all()
+    assert [(w.item_id, w.fields["people"]) for w in writes] == [(assigned.item_id, ["Ada"])]
+
+
+def test_the_most_votes_win(faces: Faces, migrated: Engine) -> None:
+    # Bo's one face is nearest, but Ada's three near ones outvote it.
+    ada, bo = faces.person("Ada"), faces.person("Bo")
+    face = like(unit(1), 0.7, 30)
+    for n in range(3):
+        faces.add(like(face, 0.75, 40 + n), ada)
+    faces.add(like(face, 0.85, 50), bo)
+    probe = faces.add(face)
+
+    _run(migrated)
+
+    assert faces.get(probe).person_id == ada
+
+
+def test_labelled_faces_are_never_changed(faces: Faces, migrated: Engine) -> None:
+    ada, bo = faces.person("Ada"), faces.person("Bo")
+    a = unit(1)
+    for n in range(3):
+        faces.add(like(a, 0.95, 10 + n), ada)
+    # Faces just like Ada's, but given Bo by hand and from a file, and by an earlier
+    # recognition.
+    by_hand = faces.add(like(a, 0.95, 20), bo, by=FaceAssignment.MANUAL)
+    imported = faces.add(like(a, 0.95, 21), bo, source=FaceSource.IMPORTED)
+    recognised = faces.add(like(a, 0.95, 22), bo, by=FaceAssignment.RECOGNITION)
+    before = {f: faces.get(f).person_id for f in (by_hand, imported, recognised)}
+
+    _run(migrated)
+
+    assert {f: faces.get(f).person_id for f in before} == before == dict.fromkeys(before, bo)
+
+
+def test_an_ignored_stranger_s_new_faces_stay_hidden(faces: Faces, migrated: Engine) -> None:
+    stranger = faces.person(None, ignored=True)
+    s = unit(0, 0, 1)
+    faces.add(like(s, 0.9, 10), stranger)
+    again = faces.add(like(s, 0.85, 11))
+
+    _run(migrated)
+
+    assert faces.get(again).person_id == stranger
+    with Session(migrated) as session:
+        # No name to write.
+        writes = session.scalars(sa.select(MetadataWrite)).all()
+    assert [w.fields["people"] for w in writes] == [[]]
+
+
+def test_candidates_are_worked_out_again_each_run(faces: Faces, migrated: Engine) -> None:
+    ada = faces.person("Ada")
+    a = unit(1)
+    faces.add(like(a, 0.9, 10), ada)
+    borderline = faces.add(like(a, 0.35, 20))
+    _run(migrated)
+    assert faces.get(borderline).candidate_person_id == ada
+
+    # Ada's face goes, so there's no one to be like.
+    with Session(migrated) as session, session.begin():
+        session.execute(sa.update(Face).where(Face.person_id == ada).values(rejected_at=NOW))
+    _run(migrated)
+
+    assert faces.get(borderline).candidate_person_id is None
+
+
+def test_votes_among_the_nearest() -> None:
+    labelled = np.stack([unit(1), unit(1, 0.1), unit(0, 1)])
+    people = np.array([7, 7, 8], np.int64)
+    [match, other] = best_matches(np.stack([unit(1, 0.05), unit(0, 1, 0.01)]), labelled, people, 2)
+    assert match is not None and match.person_id == 7 and match.similarity > 0.99
+    assert other is not None and other.person_id == 8
+    assert best_matches(np.stack([unit(1)]), np.empty((0, DIM), np.float32), people[:0]) == [None]
+
+
+def test_a_label_change_queues_recognition(
+    faces: Faces, migrated: Engine, settings: Settings
+) -> None:
+    settings.photo_dir.mkdir(exist_ok=True)
+    with Session(migrated) as session, session.begin():
+        card = FaceCluster(created_at=NOW)
+        session.add(card)
+        session.flush()
+        card_id = card.id
+    faces.add(unit(1), cluster_id=card_id)
+    client = TestClient(create_app(settings))
+
+    client.post(f"/api/faces/clusters/{card_id}/name", json={"name": "Ada"})
+    client.post(f"/api/faces/clusters/{card_id}/name", json={"name": "Ada"})  # 409
+
+    with Session(migrated) as session:
+        open_jobs = session.scalars(sa.select(Job.status).where(Job.stage == Stage.RECOGNIZE)).all()
+    assert open_jobs == [JobStatus.PENDING]  # one, however many changes
+
+
+def test_suggestions_are_the_cards_nearest_the_person(
+    faces: Faces, migrated: Engine, settings: Settings
+) -> None:
+    settings.photo_dir.mkdir(exist_ok=True)
+    ada = faces.person("Ada")
+    a = unit(1)
+    faces.add(a, ada)
+    cards = []
+    with Session(migrated) as session, session.begin():
+        for _ in range(3):
+            card = FaceCluster(created_at=NOW)
+            session.add(card)
+            session.flush()
+            cards.append(card.id)
+    near, nearer, far = cards
+    faces.add(like(a, 0.5, 10), cluster_id=near)
+    faces.add(like(a, 0.1, 11), cluster_id=near)
+    faces.add(like(a, 0.7, 12), cluster_id=nearer)
+    faces.add(like(a, 0.1, 13), cluster_id=far)
+    client = TestClient(create_app(settings))
+
+    found = client.get(f"/api/people/{ada}/suggestions").json()
+
+    assert [(s["card"]["id"], s["card"]["size"]) for s in found] == [(nearer, 1), (near, 2)]
+    assert found[0]["similarity"] == pytest.approx(0.7, abs=1e-3)
+    assert client.get("/api/people/999/suggestions").status_code == 404
+
+
+def test_the_worker_recognizes_before_it_clusters(
+    migrated: Engine, settings: Settings, exiftool: ExifTool, library: Path
+) -> None:
+    pipeline = Pipeline(migrated, settings, exiftool)
+    pipeline.run()
+
+    with Session(migrated) as session:
+        jobs = {
+            stage: session.scalars(sa.select(Job).where(Job.stage == stage)).all()
+            for stage in (Stage.RECOGNIZE, Stage.FACE_CLUSTERS, Stage.FACES)
+        }
+    [recognition] = jobs[Stage.RECOGNIZE]
+    [clustering] = jobs[Stage.FACE_CLUSTERS]
+    assert recognition.status == clustering.status == JobStatus.DONE
+    last_face = max(j.finished_at for j in jobs[Stage.FACES] if j.finished_at is not None)
+    assert recognition.started_at is not None and clustering.started_at is not None
+    assert last_face <= recognition.started_at <= clustering.started_at

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   afterMerge,
@@ -7,7 +7,9 @@ import {
   editDistance,
   existingPerson,
   faceCount,
+  getSuggestions,
   nearestName,
+  nextSuggestion,
   personFromSearch,
   personHref,
   selectedOn,
@@ -185,5 +187,23 @@ describe("the person link", () => {
     expect(personFromSearch("?person=7")).toBe(7);
     expect(personFromSearch("?person=x")).toBeNull();
     expect(personFromSearch("")).toBeNull();
+  });
+});
+
+describe("the suggestions after naming", () => {
+  const card = (id: number) => ({ card: { id, size: 1, face_ids: [id * 10] }, similarity: 0.5 });
+  const suggestions = [card(1), card(2), card(3)];
+
+  it("ask about the nearest card first, and the next once it's answered", () => {
+    expect(nextSuggestion(suggestions, new Set())?.card.id).toBe(1);
+    expect(nextSuggestion(suggestions, new Set([1]))?.card.id).toBe(2);
+    expect(nextSuggestion(suggestions, new Set([1, 2, 3]))).toBeNull();
+    expect(nextSuggestion([], new Set())).toBeNull();
+  });
+
+  it("ask for the person's suggestions", async () => {
+    const fetchFn = vi.fn<typeof fetch>(() => Promise.resolve(Response.json(suggestions)));
+    expect(await getSuggestions(4, fetchFn)).toEqual(suggestions);
+    expect(fetchFn).toHaveBeenCalledWith("/api/people/4/suggestions", expect.anything());
   });
 });

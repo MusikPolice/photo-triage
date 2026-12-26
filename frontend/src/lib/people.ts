@@ -11,6 +11,7 @@ export type PersonSummary = Schemas["PersonSummary"];
 export type Assigned = Schemas["Assigned"];
 export type Renamed = Schemas["Renamed"];
 export type Unnamed = Schemas["Unnamed"];
+export type Suggestion = Schemas["Suggestion"];
 
 /** Cards the page loads at a time. */
 export const CARD_PAGE_SIZE = 30;
@@ -81,6 +82,23 @@ export function getPerson(personId: number, fetchFn: typeof fetch = fetch): Prom
 /** Every face of the person, best first (up to 500). */
 export function getPersonFaces(personId: number, fetchFn: typeof fetch = fetch): Promise<number[]> {
   return getJson<number[]>(`/people/${String(personId)}/faces?limit=500`, fetchFn);
+}
+
+/** The cards likeliest to be the person too, nearest first ("Is this also NAME?"). */
+export function getSuggestions(
+  personId: number,
+  fetchFn: typeof fetch = fetch,
+): Promise<Suggestion[]> {
+  return getJson<Suggestion[]>(`/people/${String(personId)}/suggestions`, fetchFn);
+}
+
+/** The suggestion to ask about next: the nearest card not answered yet (yes or
+ * no), or null when none is left. */
+export function nextSuggestion(
+  suggestions: readonly Suggestion[],
+  answered: ReadonlySet<number>,
+): Suggestion | null {
+  return suggestions.find((s) => !answered.has(s.card.id)) ?? null;
 }
 
 /** Rename the person; a name someone else has merges them into that person. */

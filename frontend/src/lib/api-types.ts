@@ -562,6 +562,28 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/people/{person_id}/suggestions": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Suggestions
+     * @description The cards most likely to be the person too ("Is this also NAME?"), nearest
+     *     first: those with a face at least `FACE_MATCH_BORDERLINE` alike to one of
+     *     theirs, by cosine similarity.
+     */
+    get: operations["suggestions_api_people__person_id__suggestions_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/people/{person_id}/unname": {
     parameters: {
       query?: never;
@@ -1411,6 +1433,12 @@ export interface components {
       throughput_per_min?: number | null;
       /** Total */
       total: number;
+    };
+    /** Suggestion */
+    Suggestion: {
+      card: components["schemas"]["ClusterCard"];
+      /** Similarity */
+      similarity: number;
     };
     /**
      * TagAction
@@ -2589,6 +2617,44 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["Renamed"];
+        };
+      };
+      /** @description No such person */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  suggestions_api_people__person_id__suggestions_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        person_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Suggestion"][];
         };
       };
       /** @description No such person */

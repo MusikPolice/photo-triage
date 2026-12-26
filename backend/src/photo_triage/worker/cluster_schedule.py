@@ -7,7 +7,9 @@ before clustering existed is clustered at the next start.
 
 A `faces` job still queued or running holds clustering back, so a backfill is
 clustered once at its end rather than after every item. One parked after failing
-doesn't.
+doesn't. So does a `recognize` job, which runs first, so the faces clustered are
+those recognition left unassigned; one that changed assignments makes clustering
+due again (`photo_triage.worker.recognize_schedule`).
 """
 
 import sqlalchemy as sa
@@ -18,16 +20,18 @@ from photo_triage.worker.queue import JobQueue, Stage
 
 
 def due(session: Session) -> bool:
-    """Whether no `faces` job is open and one changed its output since the last
-    clustering, or there's been no clustering since one did."""
-    faces_open = session.scalar(
-        sa.select(sa.exists().where(Job.stage == Stage.FACES, sa.text(JOB_IS_OPEN)))
+    """Whether no `faces` or `recognize` job is open, and one changed its output
+    since the last clustering, or there's been no clustering since one did."""
+    waiting_on = session.scalar(
+        sa.select(
+            sa.exists().where(Job.stage.in_([Stage.FACES, Stage.RECOGNIZE]), sa.text(JOB_IS_OPEN))
+        )
     )
-    if faces_open:
+    if waiting_on:
         return False
     changed_at = session.scalar(
         sa.select(sa.func.max(Job.output_changed_at)).where(
-            Job.stage == Stage.FACES, Job.status == JobStatus.DONE
+            Job.stage.in_([Stage.FACES, Stage.RECOGNIZE]), Job.status == JobStatus.DONE
         )
     )
     clustered_at = session.scalar(
