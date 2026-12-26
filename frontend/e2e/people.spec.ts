@@ -122,3 +122,60 @@ test("on a desktop, dragging a group onto another merges them", async ({ page },
   ).toBeVisible();
   await expect.poll(() => groupsLeft(page)).toBe(before - 1);
 });
+
+test("a person's view renames them, and a face un-named goes back to name", async ({
+  page,
+}, info) => {
+  const person = `Viewed ${info.project.name}`;
+  await openPeople(page);
+  // Two groups of one face, both named after the person.
+  for (let n = 0; n < 2; n++) {
+    const card = groups(page, 1).first();
+    await card.getByRole("combobox").fill(person);
+    await card.getByRole("button", { name: "Name", exact: true }).click();
+    await expect(
+      page.getByRole("region", { name: "Named" }).getByRole("link", { name: new RegExp(person) }),
+    ).toContainText(n === 0 ? "1 face" : "2 faces");
+  }
+  const before = await groupsLeft(page);
+
+  await page
+    .getByRole("region", { name: "Named" })
+    .getByRole("link", { name: new RegExp(person) })
+    .click();
+  await expect(page.getByRole("heading", { name: person, level: 1 })).toBeVisible();
+  await page.getByRole("textbox", { name: "Name" }).fill(`${person} Renamed`);
+  await page.getByRole("button", { name: "Rename" }).click();
+  await expect(
+    page.getByRole("status").filter({ hasText: `Renamed to ${person} Renamed.` }),
+  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: `${person} Renamed`, level: 1 })).toBeVisible();
+
+  await page
+    .getByRole("button", { name: /^Face / })
+    .first()
+    .click();
+  await page.getByRole("button", { name: `Not ${person} Renamed` }).click();
+  await expect(page.getByRole("status").filter({ hasText: "1 face back to name" })).toBeVisible();
+
+  await page.getByRole("link", { name: "← People" }).click();
+  await expect.poll(() => groupsLeft(page)).toBe(before + 1);
+});
+
+test("a near miss of a name is offered as Did you mean", async ({ page }, info) => {
+  const person = `Snapped ${info.project.name}`;
+  await openPeople(page);
+  const first = groups(page, 1).first();
+  await first.getByRole("combobox").fill(person);
+  await first.getByRole("button", { name: "Name", exact: true }).click();
+  await expect(
+    page.getByRole("status").filter({ hasText: `Named 1 face ${person}.` }),
+  ).toBeVisible();
+
+  const card = groups(page, 1).first();
+  const field = card.getByRole("combobox");
+  await field.fill(person.replace("Snapped", "Snaped"));
+  await card.getByRole("button", { name: `Did you mean ${person}?` }).click();
+  await expect(field).toHaveValue(person);
+  await expect(card.getByText(`Adds them to ${person} (1 face).`)).toBeVisible();
+});

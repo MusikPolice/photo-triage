@@ -9,6 +9,8 @@ export type ClusterCard = Schemas["ClusterCard"];
 export type ClusterPage = Schemas["ClusterPage"];
 export type PersonSummary = Schemas["PersonSummary"];
 export type Assigned = Schemas["Assigned"];
+export type Renamed = Schemas["Renamed"];
+export type Unnamed = Schemas["Unnamed"];
 
 /** Cards the page loads at a time. */
 export const CARD_PAGE_SIZE = 30;
@@ -70,6 +72,106 @@ export function rejectFaces(
   fetchFn: typeof fetch = fetch,
 ): Promise<{ faces: number }> {
   return postJson<{ faces: number }>("/faces/reject", fetchFn, { face_ids: faceIds });
+}
+
+export function getPerson(personId: number, fetchFn: typeof fetch = fetch): Promise<PersonSummary> {
+  return getJson<PersonSummary>(`/people/${String(personId)}`, fetchFn);
+}
+
+/** Every face of the person, best first (up to 500). */
+export function getPersonFaces(personId: number, fetchFn: typeof fetch = fetch): Promise<number[]> {
+  return getJson<number[]>(`/people/${String(personId)}/faces?limit=500`, fetchFn);
+}
+
+/** Rename the person; a name someone else has merges them into that person. */
+export function renamePerson(
+  personId: number,
+  name: string,
+  fetchFn: typeof fetch = fetch,
+): Promise<Renamed> {
+  return postJson<Renamed>(`/people/${String(personId)}/rename`, fetchFn, { name });
+}
+
+/** Un-name all of the person's faces, back to one card to name. */
+export function unnamePerson(personId: number, fetchFn: typeof fetch = fetch): Promise<Unnamed> {
+  return postJson<Unnamed>(`/people/${String(personId)}/unname`, fetchFn);
+}
+
+/** Un-name these faces ("Not NAME"), back to one card to name. */
+export function unnameFaces(faceIds: number[], fetchFn: typeof fetch = fetch): Promise<Unnamed> {
+  return postJson<Unnamed>("/faces/unname", fetchFn, { face_ids: faceIds });
+}
+
+/** The People page's link to a person's faces. */
+export function personHref(personId: number): string {
+  return `/people?person=${String(personId)}`;
+}
+
+/** The person `?person=` names, or null. */
+export function personFromSearch(search: string): number | null {
+  const value = new URLSearchParams(search).get("person");
+  const id = value === null ? NaN : Number(value);
+  return Number.isInteger(id) && id > 0 ? id : null;
+}
+
+/** Letters a typed name may be off by for "Did you mean" to offer a name. */
+export const SNAP_DISTANCE = 2;
+
+/** The existing name what's typed is probably a misspelling of: the nearest within
+ * `SNAP_DISTANCE` letters (added, dropped, changed or two swapped), ignoring case
+ * and accents, but not one it already is. Ties go to whoever has more faces, then
+ * by name. `exceptId` leaves out the person being renamed. */
+export function nearestName(
+  people: readonly PersonSummary[],
+  typed: string,
+  exceptId: number | null = null,
+): PersonSummary | null {
+  const wanted = fold(typed.trim());
+  if (wanted === "") return null;
+  let best: { person: PersonSummary; distance: number } | null = null;
+  for (const person of people) {
+    if (person.id === exceptId) continue;
+    const name = fold(person.name);
+    if (name === wanted) return null; // it's already someone's name
+    const distance = editDistance(wanted, name, SNAP_DISTANCE);
+    if (distance > SNAP_DISTANCE) continue;
+    if (
+      best === null ||
+      distance < best.distance ||
+      (distance === best.distance &&
+        (person.face_count > best.person.face_count ||
+          (person.face_count === best.person.face_count &&
+            person.name.localeCompare(best.person.name) < 0)))
+    ) {
+      best = { person, distance };
+    }
+  }
+  return best?.person ?? null;
+}
+
+/** Optimal string alignment distance (Levenshtein with swaps of neighbours),
+ * capped at `limit + 1`. Names are short, so the whole table is filled. */
+export function editDistance(a: string, b: string, limit: number): number {
+  if (Math.abs(a.length - b.length) > limit) return limit + 1;
+  const rows: number[][] = [];
+  for (let i = 0; i <= a.length; i++) {
+    const row: number[] = [i];
+    for (let j = 1; j <= b.length; j++) {
+      if (i === 0) {
+        row.push(j);
+        continue;
+      }
+      const above = rows[i - 1] ?? [];
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      let d = Math.min((above[j] ?? 0) + 1, (row[j - 1] ?? 0) + 1, (above[j - 1] ?? 0) + cost);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        d = Math.min(d, (rows[i - 2]?.[j - 2] ?? 0) + 1);
+      }
+      row.push(d);
+    }
+    rows.push(row);
+  }
+  return Math.min(rows[a.length]?.[b.length] ?? limit + 1, limit + 1);
 }
 
 /** The people whose names match what's typed, for the name field: those starting

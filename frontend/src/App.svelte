@@ -44,6 +44,12 @@
     }
   }
 
+  /** Show another page, as a link within the app would. */
+  function navigate(path: string): void {
+    history.pushState(null, "", path);
+    readLocation();
+  }
+
   /** Follow links within the app without reloading it. */
   function followLink(event: MouseEvent): void {
     const link = event.target instanceof Element ? event.target.closest("a") : null;
@@ -106,7 +112,7 @@
   {:else if route === "duplicates"}
     <Duplicates />
   {:else if route === "people"}
-    <People />
+    <People {search} onNavigate={navigate} />
   {:else if route === "quality"}
     <Quality />
   {:else if route === "trash"}
