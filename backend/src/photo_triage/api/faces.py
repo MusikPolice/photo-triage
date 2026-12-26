@@ -28,7 +28,9 @@ actions on them, each recording its actor (plan §10).
 
 Naming a card, renaming, un-naming, and marking a named face "not a face" queue a
 write of each changed file's people, face regions and keywords
-(`photo_triage.pipeline.people_writes`), dropping a name that left it.
+(`photo_triage.pipeline.people_writes`), dropping a name that left it. Changes to
+who is labelled (naming or ignoring a card, a merge, an un-naming, rejecting a named
+face) queue recognition too (`photo_triage.worker.recognize_schedule.queue_now`).
 """
 
 import re
@@ -36,6 +38,7 @@ import unicodedata
 from pathlib import Path
 from typing import Annotated
 
+import numpy as np
 import sqlalchemy as sa
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, StringConstraints
@@ -55,11 +58,13 @@ from photo_triage.db.models import (
     Person,
 )
 from photo_triage.pipeline import face_crops
+from photo_triage.pipeline.embed import from_blob
 from photo_triage.pipeline.frames import frame_path
 from photo_triage.pipeline.people_writes import queue_people_writes
 from photo_triage.pipeline.regions import Box
 from photo_triage.pipeline.thumbnails import Thumbnail, thumbnail_path
 from photo_triage.settings import Settings
+from photo_triage.worker import recognize_schedule
 from photo_triage.worker.queue import JobQueue
 
 router = APIRouter()
@@ -135,6 +140,12 @@ class Renamed(BaseModel):
     name: str
     merged: bool
     """Whether the name was someone else's, so the two are now one."""
+
+
+class Suggestion(BaseModel):
+    card: ClusterCard
+    similarity: float
+    """The nearest of the card's faces to any of the person's: cosine, 0 to 1."""
 
 
 class Unnamed(BaseModel):
@@ -301,6 +312,74 @@ def person_faces(
     )
 
 
+MAX_SUGGESTIONS = 5
+
+
+@router.get("/people/{person_id}/suggestions", responses={404: {"description": "No such person"}})
+def suggestions(
+    session: DbSession,
+    person_id: int,
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> list[Suggestion]:
+    """The cards most likely to be the person too ("Is this also NAME?"), nearest
+    first: those with a face at least `FACE_MATCH_BORDERLINE` alike to one of
+    theirs, by cosine similarity."""
+    _named(session, person_id)
+    theirs = [
+        from_blob(blob)
+        for blob in session.scalars(
+            sa.select(Face.embedding).where(
+                Face.person_id == person_id,
+                Face.embedding.is_not(None),
+                Face.rejected_at.is_(None),
+            )
+        )
+        if blob is not None
+    ]
+    if not theirs:
+        return []
+    rows = session.execute(
+        sa.select(Face.cluster_id, Face.embedding)
+        .join(FaceCluster, FaceCluster.id == Face.cluster_id)
+        .where(FaceCluster.person_id.is_(None), Face.embedding.is_not(None), *_TO_LABEL)
+    ).all()
+    if not rows:
+        return []
+    person = np.stack(theirs).astype(np.float32)
+    best: dict[int, float] = {}
+    for start in range(0, len(rows), 1024):
+        block = rows[start : start + 1024]
+        vectors = np.stack([from_blob(r.embedding) for r in block]).astype(np.float32)
+        nearest = (vectors @ person.T).max(axis=1)
+        for row, sim in zip(block, nearest.tolist(), strict=True):
+            if sim > best.get(row.cluster_id, -1.0):
+                best[row.cluster_id] = sim
+    ranked = sorted(
+        ((sim, cluster_id) for cluster_id, sim in best.items()),
+        key=lambda pair: (-pair[0], pair[1]),
+    )
+    chosen = [(c, sim) for sim, c in ranked if sim >= settings.face_match_borderline]
+    chosen = chosen[:MAX_SUGGESTIONS]
+    if not chosen:
+        return []
+    ids = [cluster_id for cluster_id, _ in chosen]
+    sizes = dict(
+        session.execute(
+            sa.select(Face.cluster_id, sa.func.count())
+            .where(Face.cluster_id.in_(ids), *_TO_LABEL)
+            .group_by(Face.cluster_id)
+        ).all()
+    )
+    faces = _face_ids(session, ids, CARD_FACES)
+    return [
+        Suggestion(
+            card=ClusterCard(id=c, size=sizes.get(c, 0), face_ids=faces.get(c, [])),
+            similarity=round(sim, 4),
+        )
+        for c, sim in chosen
+    ]
+
+
 @router.post(
     "/people/{person_id}/rename",
     responses={404: {"description": "No such person"}},
@@ -338,6 +417,7 @@ def rename_person(
             )
             session.delete(renamed)
             target = other
+            recognize_schedule.queue_now(session, JobQueue(clock))
         session.flush()
         if body.name != old:
             dropped = {item_id: {old} for item_id in items}
@@ -411,6 +491,7 @@ def _unname(session: Session, faces: list[Face], actor: str, clock: AppClock) ->
     queue_people_writes(
         session, JobQueue(clock), dropped, dropped=dropped, actor=actor, now=clock()
     )
+    recognize_schedule.queue_now(session, JobQueue(clock))
     return Unnamed(cluster_id=card.id, faces=len(faces), person_left=bool(left))
 
 
@@ -518,6 +599,7 @@ def name_cluster(
         items = _items_to_label(session, cluster.id)
         faces = _assign(session, cluster, person, actor)
         queue_people_writes(session, JobQueue(clock), items, actor=actor, now=clock())
+        recognize_schedule.queue_now(session, JobQueue(clock))
         return Assigned(person_id=person.id, name=person.name, faces=faces)
 
 
@@ -533,6 +615,7 @@ def ignore_cluster(session: DbSession, cluster_id: int, actor: Actor, clock: App
         session.add(person)
         session.flush()
         faces = _assign(session, cluster, person, actor)
+        recognize_schedule.queue_now(session, JobQueue(clock))
         return Assigned(person_id=person.id, name=None, faces=faces)
 
 
@@ -623,6 +706,8 @@ def reject_faces(
         queue_people_writes(
             session, JobQueue(clock), dropped, dropped=dropped, actor=actor, now=now
         )
+        if dropped:
+            recognize_schedule.queue_now(session, JobQueue(clock))
         return Rejected(faces=len(faces))
 
 

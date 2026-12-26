@@ -22,9 +22,11 @@ queues the atlases after each layout job and each reconcile, when the newest set
 isn't the current layout's (`photo_triage.worker.atlas_schedule`), and with
 `layout_model`, duplicate grouping after each layout job and each reconcile, when a
 fit has finished since the last grouping (`photo_triage.worker.duplicate_schedule`).
-If it runs `face_clusters`, it queues one after each `faces` job and each reconcile,
-when no faces are left to find and they've changed since the last clustering
-(`photo_triage.worker.cluster_schedule`).
+If it runs `recognize`, it queues one after each `faces` job and each reconcile,
+when no faces are left to find and they've changed since the last recognition
+(`photo_triage.worker.recognize_schedule`); and if it runs `face_clusters`, one
+after each `faces` or `recognize` job and each reconcile, likewise, once
+recognition is done (`photo_triage.worker.cluster_schedule`).
 """
 
 import datetime as dt
@@ -49,6 +51,7 @@ from photo_triage.worker import (
     duplicate_schedule,
     layout_schedule,
     purge_schedule,
+    recognize_schedule,
 )
 from photo_triage.worker.clock import Clock, Timer, utc_now
 from photo_triage.worker.queue import JobQueue, Stage
@@ -157,6 +160,8 @@ class Worker:
                 queued[Stage.ATLASES] = 1
             if self._queue_duplicates(session):
                 queued[Stage.DUPLICATES] = 1
+            if self._queue_recognize(session):
+                queued[Stage.RECOGNIZE] = 1
             if self._queue_face_clusters(session):
                 queued[Stage.FACE_CLUSTERS] = 1
         return queued
@@ -204,7 +209,11 @@ class Worker:
                     chained.append(Stage.ATLASES)
                 if job.stage == Stage.LAYOUT and self._queue_duplicates(session):
                     chained.append(Stage.DUPLICATES)
-                if job.stage == Stage.FACES and self._queue_face_clusters(session):
+                if job.stage == Stage.FACES and self._queue_recognize(session):
+                    chained.append(Stage.RECOGNIZE)
+                if job.stage in (Stage.FACES, Stage.RECOGNIZE) and self._queue_face_clusters(
+                    session
+                ):
                     chained.append(Stage.FACE_CLUSTERS)
             logger.debug("Finished %s in %.3f s", _describe(job), duration_s)
             if chained:
@@ -304,6 +313,15 @@ class Worker:
         queued = duplicate_schedule.queue_if_due(session, self._queue)
         if queued:
             logger.info("Queued duplicate grouping: the embedded items have changed")
+        return queued
+
+    def _queue_recognize(self, session: Session) -> bool:
+        """Queue a recognition if the faces have changed and none are left to find."""
+        if Stage.RECOGNIZE not in self._runners:
+            return False
+        queued = recognize_schedule.queue_if_due(session, self._queue)
+        if queued:
+            logger.info("Queued recognition: the faces have changed")
         return queued
 
     def _queue_face_clusters(self, session: Session) -> bool:

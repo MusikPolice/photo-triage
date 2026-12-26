@@ -331,6 +331,18 @@ def build_runners(
 
         return face_clusters.cluster(sessions, settings.face_cluster_min_size, clock()).changed
 
+    def run_recognize(job: Job) -> bool:
+        # Here, not at the top: it imports NumPy.
+        from photo_triage.pipeline import recognize
+
+        return recognize.recognize(
+            sessions,
+            queue,
+            settings.face_match_threshold,
+            settings.face_match_borderline,
+            clock(),
+        ).changed
+
     def run_purge(job: Job) -> None:
         result = purge.purge(
             sessions,
@@ -366,6 +378,7 @@ def build_runners(
         Stage.ATLASES: run_atlases,
         Stage.DUPLICATES: run_duplicates,
         Stage.FACE_CLUSTERS: run_face_clusters,
+        Stage.RECOGNIZE: run_recognize,
         Stage.PURGE: run_purge,
     }
     if settings.worker_noop_stage:

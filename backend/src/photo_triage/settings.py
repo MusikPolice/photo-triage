@@ -213,6 +213,14 @@ class Settings(BaseSettings):
     face_cluster_min_size: Annotated[int, Field(ge=2)] = 3
     """The fewest faces HDBSCAN makes a cluster of (plan §6.9 step 2); fewer are
     clusters of one each. Calibrated on the real library later in Phase 6."""
+    face_match_threshold: Annotated[float, Field(ge=0, le=1)] = 0.4
+    """The cosine similarity to a labelled person's nearest faces at which an
+    unassigned face is given that person by recognition (plan §6.9 step 4).
+    Calibrated on the real library later in Phase 6."""
+    face_match_borderline: Annotated[float, Field(ge=0, le=1)] = 0.3
+    """The bottom of the borderline band: a face this alike to someone, but under
+    `FACE_MATCH_THRESHOLD`, goes to the confirmation queue instead. At most the
+    threshold."""
 
     trash_retention_days: Annotated[int, Field(ge=1)] = 30
     """Days a trashed file stays in the trash before it's purged (plan §6.8)."""
@@ -244,6 +252,14 @@ class Settings(BaseSettings):
     def _blank_trash_dir_is_unset(cls, value: object, info: ValidationInfo) -> object:
         if isinstance(value, str) and not value.strip():
             return _default_trash_dir(info.data)
+        return value
+
+    @field_validator("face_match_borderline")
+    @classmethod
+    def _borderline_under_the_threshold(cls, value: float, info: ValidationInfo) -> float:
+        threshold = info.data.get("face_match_threshold")
+        if threshold is not None and value > threshold:
+            raise ValueError(f"is above FACE_MATCH_THRESHOLD ({threshold:g})")
         return value
 
     @field_validator("trash_dir")
