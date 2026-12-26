@@ -24,7 +24,9 @@ test("a queued tag change shows in the write log as a dry run, before and after"
     request.post("/api/tags", { data: { item_ids: [id], tag: "e2e log", action } });
   // Before is as the file has it, in its own order.
   const sorted = (text: string) => text.split(", ").sort();
-  const after = [...target.tags, "e2e log"]
+  // A tag write keeps the names of the people in the photo among the keywords
+  // (#208), and the People specs before this one may have named its face.
+  const after = [...new Set([...target.tags, ...target.people.map((p) => p.name), "e2e log"])]
     .sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()))
     .join(", ");
 
