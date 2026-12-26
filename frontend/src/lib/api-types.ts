@@ -198,6 +198,107 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/faces/confirm/answers/{confirmation_id}/undo": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Undo
+     * @description Take back a face's last answer: it's waiting to be confirmed again.
+     */
+    post: operations["undo_api_faces_confirm_answers__confirmation_id__undo_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/faces/confirm/count": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Count
+     * @description How many faces are waiting to be confirmed, for the People page's link.
+     */
+    get: operations["count_api_faces_confirm_count_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/faces/confirm/next": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Next Face
+     * @description The face for this reviewer to answer, now held for them for `LEASE`: the one
+     *     they hold already, or the most alike that nobody else holds.
+     */
+    get: operations["next_face_api_faces_confirm_next_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/faces/confirm/{face_id}/answer": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Answer
+     * @description Yes, it's the person; or no, it isn't.
+     */
+    post: operations["answer_api_faces_confirm__face_id__answer_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/faces/confirm/{face_id}/release": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Release
+     * @description Let another reviewer have the face, if this reviewer holds it.
+     */
+    post: operations["release_api_faces_confirm__face_id__release_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/faces/reject": {
     parameters: {
       query?: never;
@@ -962,6 +1063,56 @@ export interface components {
       clusters: components["schemas"]["ClusterCard"][];
       /** Total */
       total: number;
+    };
+    /**
+     * ConfirmAnswer
+     * @description An answer in the confirmation queue to "Is this NAME?".
+     * @enum {string}
+     */
+    ConfirmAnswer: "yes" | "no";
+    /** ConfirmAnswerRequest */
+    ConfirmAnswerRequest: {
+      answer: components["schemas"]["ConfirmAnswer"];
+      /** Reviewer */
+      reviewer: string;
+    };
+    /** ConfirmAnswered */
+    ConfirmAnswered: {
+      /** Confirmation Id */
+      confirmation_id: number;
+    };
+    /** ConfirmCount */
+    ConfirmCount: {
+      /** Count */
+      count: number;
+    };
+    /** ConfirmItem */
+    ConfirmItem: {
+      /** Face Id */
+      face_id: number;
+      person: components["schemas"]["PersonRef"];
+      /** Person Face Ids */
+      person_face_ids: number[];
+      /** Similarity */
+      similarity: number;
+    };
+    /** ConfirmNext */
+    ConfirmNext: {
+      item: components["schemas"]["ConfirmItem"] | null;
+      /** Lease Expires At */
+      lease_expires_at: string | null;
+      /** Remaining */
+      remaining: number;
+    };
+    /** ConfirmRelease */
+    ConfirmRelease: {
+      /** Reviewer */
+      reviewer: string;
+    };
+    /** ConfirmUndone */
+    ConfirmUndone: {
+      /** Face Id */
+      face_id: number;
     };
     /**
      * CurrentItem
@@ -1930,6 +2081,184 @@ export interface operations {
       };
       /** @description Already named */
       409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  undo_api_faces_confirm_answers__confirmation_id__undo_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        confirmation_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ConfirmUndone"];
+        };
+      };
+      /** @description No such answer */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Undone already, or not the face's last answer */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  count_api_faces_confirm_count_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ConfirmCount"];
+        };
+      };
+    };
+  };
+  next_face_api_faces_confirm_next_get: {
+    parameters: {
+      query: {
+        reviewer: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ConfirmNext"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  answer_api_faces_confirm__face_id__answer_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        face_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ConfirmAnswerRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ConfirmAnswered"];
+        };
+      };
+      /** @description That face isn't waiting to be confirmed */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Another reviewer has it */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  release_api_faces_confirm__face_id__release_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        face_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ConfirmRelease"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      204: {
         headers: {
           [name: string]: unknown;
         };

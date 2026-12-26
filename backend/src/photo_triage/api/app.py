@@ -15,6 +15,7 @@ from starlette.types import Scope
 from photo_triage.api import (
     activity,
     atlases,
+    confirm,
     duplicates,
     events,
     faces,
@@ -103,6 +104,7 @@ def create_app(
     app.include_router(tags.router, prefix="/api")
     app.include_router(metadata_writes.router, prefix="/api")
     app.include_router(duplicates.router, prefix="/api")
+    app.include_router(confirm.router, prefix="/api")
     app.include_router(faces.router, prefix="/api")
     app.include_router(quality.router, prefix="/api")
     # Last, since it matches every path.

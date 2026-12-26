@@ -103,6 +103,13 @@ class FaceSource(StrEnum):
     """A face region read from the file, with its name if it had one (plan §6.9)."""
 
 
+class ConfirmAnswer(StrEnum):
+    """An answer in the confirmation queue to "Is this NAME?"."""
+
+    YES = "yes"
+    NO = "no"
+
+
 class FaceAssignment(StrEnum):
     """How a face came to its person."""
 
@@ -242,8 +249,16 @@ class Face(Base):
             "cluster_id",
             "item_id",
         ),
-        # The confirmation queue: the faces with a candidate person.
+        # A candidate person's faces, for clearing them when the person goes.
         sa.Index("ix_faces_candidate_person_id", "candidate_person_id"),
+        # The confirmation queue: the faces with a candidate, the most alike first.
+        sa.Index(
+            "ix_faces_person_id_rejected_at_candidate_similarity_candidate_person_id",
+            "person_id",
+            "rejected_at",
+            "candidate_similarity",
+            "candidate_person_id",
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -285,6 +300,44 @@ class Face(Base):
     the confirmation queue (plan §6.9 step 4). Recomputed on each run."""
     candidate_similarity: Mapped[float | None] = mapped_column(sa.Float)
     """How alike it is to `candidate_person_id`'s nearest faces: cosine, 0 to 1."""
+
+
+class FaceConfirmation(Base):
+    """An answer in the confirmation queue (plan §6.9 step 4): whether a borderline
+    face is the person recognition thought it might be. A yes gave it the person; a
+    no means it isn't asked about, or given, that person again. An undone answer no
+    longer counts."""
+
+    __tablename__ = "face_confirmations"
+    __table_args__ = (
+        # A face's answers: its last, to undo, and its noes, which recognition and
+        # the queue skip.
+        sa.Index("ix_face_confirmations_face_id_person_id", "face_id", "person_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    face_id: Mapped[int] = mapped_column(sa.ForeignKey("faces.id", ondelete="CASCADE"))
+    person_id: Mapped[int] = mapped_column(sa.ForeignKey("people.id", ondelete="CASCADE"))
+    answer: Mapped[ConfirmAnswer] = mapped_column(_enum(ConfirmAnswer, "confirm_answer"))
+    similarity: Mapped[float | None] = mapped_column(sa.Float)
+    """The face's candidate similarity when asked, put back if the answer's undone."""
+    actor: Mapped[str] = mapped_column(sa.String(255))
+    decided_at: Mapped[dt.datetime] = mapped_column(UTCDateTime)
+    undone_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime)
+
+
+class FaceLease(Base):
+    """A face in the confirmation queue held for the reviewer looking at it, so
+    another doesn't get it too (plan §10). The reviewer is a token the page makes
+    for itself, not the actor."""
+
+    __tablename__ = "face_leases"
+
+    face_id: Mapped[int] = mapped_column(
+        sa.ForeignKey("faces.id", ondelete="CASCADE"), primary_key=True
+    )
+    reviewer: Mapped[str] = mapped_column(sa.String(64))
+    expires_at: Mapped[dt.datetime] = mapped_column(UTCDateTime)
 
 
 class Embedding(Base):

@@ -17,8 +17,10 @@ its similarity to the nearest of their faces.
   person as its candidate, for the confirmation queue.
 - Below, it has neither.
 
-Candidates are worked out again on every run. Faces with a person, however they got
-it (by hand, from a file, by recognition before), are never changed. Similarities
+A face answered no for a person in the confirmation queue is never given that
+person, nor marked with them again. Candidates are worked out again on every run.
+Faces with a person, however they got it (by hand, from a file, by recognition
+before), are never changed. Similarities
 are computed a block of faces at a time, so memory stays at `BLOCK_ROWS` by the
 labelled faces.
 """
@@ -33,7 +35,7 @@ import sqlalchemy as sa
 from numpy.typing import NDArray
 from sqlalchemy.orm import Session, sessionmaker
 
-from photo_triage.db.models import Face, FaceAssignment
+from photo_triage.db.models import ConfirmAnswer, Face, FaceAssignment, FaceConfirmation
 from photo_triage.pipeline.embed import from_blob
 from photo_triage.pipeline.people_writes import queue_people_writes
 from photo_triage.worker.queue import JobQueue
@@ -122,6 +124,11 @@ def recognize(
             )
             .order_by(Face.id)
         ).all()
+        no_answers = sa.select(FaceConfirmation.face_id, FaceConfirmation.person_id).where(
+            FaceConfirmation.answer == ConfirmAnswer.NO,
+            FaceConfirmation.undone_at.is_(None),
+        )
+        declined = {(face_id, person_id) for face_id, person_id in session.execute(no_answers)}
     if not unassigned_rows:
         return Recognition(0, 0, 0, False)
     labelled = _stack([row.embedding for row in labelled_rows])
@@ -131,7 +138,8 @@ def recognize(
 
     assign: dict[int, int] = {}
     candidates: dict[int, tuple[int | None, float | None]] = {}
-    for row, match in zip(unassigned_rows, matches, strict=True):
+    for row, found in zip(unassigned_rows, matches, strict=True):
+        match = None if found is not None and (row.id, found.person_id) in declined else found
         if match is not None and match.similarity >= threshold:
             assign[row.id] = match.person_id
             continue
