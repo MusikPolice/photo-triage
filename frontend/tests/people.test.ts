@@ -4,8 +4,12 @@ import {
   afterMerge,
   afterRemoving,
   cropUrl,
+  editDistance,
   existingPerson,
   faceCount,
+  nearestName,
+  personFromSearch,
+  personHref,
   selectedOn,
   suggestions,
   toggledFace,
@@ -133,5 +137,53 @@ describe("wording", () => {
 
   it("names a crop's URL", () => {
     expect(cropUrl(42)).toBe("/api/faces/42/crop");
+  });
+});
+
+describe("the name snap", () => {
+  const people: PersonSummary[] = [
+    { id: 1, name: "Tony Stark", face_count: 40 },
+    { id: 2, name: "Joan", face_count: 2 },
+    { id: 3, name: "Jon", face_count: 9 },
+    { id: 4, name: "Zoë Ng", face_count: 1 },
+  ];
+
+  it("offers the existing name within two letters", () => {
+    expect(nearestName(people, "Tony Strak")?.name).toBe("Tony Stark"); // two swapped
+    expect(nearestName(people, "tony stak")?.name).toBe("Tony Stark"); // one dropped
+    expect(nearestName(people, "Zoe Ngg")?.name).toBe("Zoë Ng"); // accents ignored
+  });
+
+  it("offers none for a name someone has, or nothing close", () => {
+    expect(nearestName(people, "tony stark")).toBeNull();
+    expect(nearestName(people, "Bruce Banner")).toBeNull();
+    expect(nearestName(people, "")).toBeNull();
+  });
+
+  it("prefers the nearer name, then whoever has more faces", () => {
+    // "Jan" is one letter from Jon and from Joan: Jon has more faces.
+    expect(nearestName(people, "Jan")?.name).toBe("Jon");
+    // "Joann" is one from Joan, two from Jon.
+    expect(nearestName(people, "Joann")?.name).toBe("Joan");
+  });
+
+  it("leaves out the person being renamed", () => {
+    expect(nearestName(people, "Jonn", 3)?.name).toBe("Joan");
+  });
+
+  it("counts letters added, dropped, changed and swapped", () => {
+    expect(editDistance("abc", "abc", 2)).toBe(0);
+    expect(editDistance("abc", "acb", 2)).toBe(1);
+    expect(editDistance("abc", "abxd", 2)).toBe(2);
+    expect(editDistance("abc", "xyzw", 2)).toBe(3); // over the limit
+  });
+});
+
+describe("the person link", () => {
+  it("names the person in the query, and reads it back", () => {
+    expect(personHref(7)).toBe("/people?person=7");
+    expect(personFromSearch("?person=7")).toBe(7);
+    expect(personFromSearch("?person=x")).toBeNull();
+    expect(personFromSearch("")).toBeNull();
   });
 });

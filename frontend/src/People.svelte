@@ -15,6 +15,9 @@
     getPeople,
     ignoreCluster,
     mergeClusters,
+    nearestName,
+    personFromSearch,
+    personHref,
     nameCluster,
     rejectFaces,
     selectedOn,
@@ -27,6 +30,16 @@
     type PersonSummary,
   } from "./lib/people";
   import { toggled } from "./lib/trash";
+  import PersonView from "./PersonView.svelte";
+
+  interface Props {
+    /** The page's query: `?person=ID` shows that person's faces. */
+    search?: string;
+    onNavigate?: (path: string) => void;
+  }
+
+  const { search = "", onNavigate = () => {} }: Props = $props();
+  const personId = $derived(personFromSearch(search));
 
   let cards = $state.raw<ClusterCard[]>([]);
   let total = $state(0);
@@ -68,7 +81,8 @@
   }
 
   $effect(() => {
-    void load(false);
+    // Load again on coming back from a person, whose changes show here.
+    if (personId === null) void load(false);
   });
 
   function describe(error: unknown): string {
@@ -168,192 +182,210 @@
   }
 </script>
 
-<div class="title">
-  <h1>People</h1>
-  {#if loaded && failure === null}
-    <span class="muted">{total} {total === 1 ? "group" : "groups"} of faces to name</span>
-  {/if}
-</div>
-
-{#if message !== null}
-  <p class="message" role="status">{message}</p>
-{/if}
-
-{#if failure !== null}
-  <p class="failure">The faces couldn't be loaded: {failure}</p>
-{:else if !loaded}
-  <p class="muted">Loading…</p>
+{#if personId !== null}
+  <PersonView {personId} {onNavigate} />
 {:else}
-  <section aria-labelledby="named">
-    <h2 id="named">Named</h2>
-    {#if people.length === 0}
-      <p class="muted">No one named yet. Name a group of faces below.</p>
-    {:else}
-      <ul class="people">
-        {#each people as person (person.id)}
-          <li>
-            <span class="person-name">{person.name}</span>
-            <span class="muted">{faceCount(person.face_count)}</span>
-          </li>
-        {/each}
-      </ul>
+  <div class="title">
+    <h1>People</h1>
+    {#if loaded && failure === null}
+      <span class="muted">{total} {total === 1 ? "group" : "groups"} of faces to name</span>
     {/if}
-  </section>
+  </div>
 
-  <section aria-labelledby="to-name">
-    <div class="toolbar">
-      <h2 id="to-name">To name</h2>
-      {#if cards.length > 1}
-        <button
-          type="button"
-          disabled={chosen.size < 2 || busy.size > 0}
-          onclick={() => merge([...chosen])}
-        >
-          Merge {chosen.size >= 2 ? `${String(chosen.size)} selected` : "selected"}
-        </button>
+  {#if message !== null}
+    <p class="message" role="status">{message}</p>
+  {/if}
+
+  {#if failure !== null}
+    <p class="failure">The faces couldn't be loaded: {failure}</p>
+  {:else if !loaded}
+    <p class="muted">Loading…</p>
+  {:else}
+    <section aria-labelledby="named">
+      <h2 id="named">Named</h2>
+      {#if people.length === 0}
+        <p class="muted">No one named yet. Name a group of faces below.</p>
+      {:else}
+        <ul class="people">
+          {#each people as person (person.id)}
+            <li>
+              <a class="person-link" href={personHref(person.id)}>
+                <span class="person-name">{person.name}</span>
+                <span class="muted">{faceCount(person.face_count)}</span>
+              </a>
+            </li>
+          {/each}
+        </ul>
       {/if}
-    </div>
+    </section>
 
-    {#if cards.length === 0}
-      <p class="muted empty">
-        No faces to name. Faces are grouped here once they're found; groups you've named are above.
-      </p>
-    {:else}
-      <ul class="cards">
-        {#each cards as card (card.id)}
-          {@const picked = selectedOn(selection, card)}
-          {@const field = typed[card.id] ?? ""}
-          {@const offered = suggestions(people, field)}
-          {@const joins = existingPerson(people, field)}
-          {@const waiting = busy.has(card.id)}
-          <li
-            class="card"
-            class:chosen={chosen.has(card.id)}
-            class:drop={dropTarget === card.id}
-            aria-label={`Group of ${faceCount(card.size)}`}
-            draggable="true"
-            ondragstart={(event) => {
-              dragged = card.id;
-              event.dataTransfer?.setData("text/plain", String(card.id));
-            }}
-            ondragend={() => {
-              dragged = dropTarget = null;
-            }}
-            ondragover={(event) => {
-              if (dragged !== null && dragged !== card.id) {
-                event.preventDefault();
-                dropTarget = card.id;
-              }
-            }}
-            ondragleave={() => {
-              if (dropTarget === card.id) dropTarget = null;
-            }}
-            ondrop={(event) => {
-              event.preventDefault();
-              drop(card.id);
-            }}
+    <section aria-labelledby="to-name">
+      <div class="toolbar">
+        <h2 id="to-name">To name</h2>
+        {#if cards.length > 1}
+          <button
+            type="button"
+            disabled={chosen.size < 2 || busy.size > 0}
+            onclick={() => merge([...chosen])}
           >
-            <div class="card-head">
-              <label class="pick">
-                <input
-                  type="checkbox"
-                  aria-label={`Select the group of ${faceCount(card.size)} to merge`}
-                  checked={chosen.has(card.id)}
-                  onchange={() => {
-                    chosen = toggled(chosen, card.id);
-                  }}
-                />
-                {faceCount(card.size)}
-              </label>
-              <button type="button" class="quiet" disabled={waiting} onclick={() => ignore(card)}
-                >Ignore this person</button
-              >
-            </div>
+            Merge {chosen.size >= 2 ? `${String(chosen.size)} selected` : "selected"}
+          </button>
+        {/if}
+      </div>
 
-            <ul class="faces">
-              {#each card.face_ids as faceId (faceId)}
-                <li>
-                  <button
-                    type="button"
-                    class="face"
-                    aria-pressed={picked.includes(faceId)}
-                    aria-label={`Face ${String(faceId)}`}
-                    onclick={() => {
-                      selection = toggledFace(selection, card.id, faceId);
-                    }}
-                  >
-                    <img src={cropUrl(faceId)} alt="" loading="lazy" draggable="false" />
-                  </button>
-                </li>
-              {/each}
-            </ul>
-            {#if card.face_ids.length < card.size}
-              <button type="button" class="link" disabled={waiting} onclick={() => showAll(card)}
-                >Show all {card.size}</button
-              >
-            {/if}
-
-            {#if picked.length > 0}
-              <div class="picked" role="group" aria-label="Selected faces">
-                <span class="muted">{picked.length} selected</span>
-                {#if picked.length < card.size}
-                  <button type="button" disabled={waiting} onclick={() => split(card)}
-                    >Split out</button
-                  >
-                {/if}
-                <button type="button" disabled={waiting} onclick={() => reject(card)}
-                  >Not a face</button
-                >
-                <button
-                  type="button"
-                  class="quiet"
-                  onclick={() => {
-                    selection = withoutCard(selection, card.id);
-                  }}>Clear</button
-                >
-              </div>
-            {/if}
-
-            <form
-              class="naming"
-              onsubmit={(event) => {
+      {#if cards.length === 0}
+        <p class="muted empty">
+          No faces to name. Faces are grouped here once they're found; groups you've named are
+          above.
+        </p>
+      {:else}
+        <ul class="cards">
+          {#each cards as card (card.id)}
+            {@const picked = selectedOn(selection, card)}
+            {@const field = typed[card.id] ?? ""}
+            {@const offered = suggestions(people, field)}
+            {@const joins = existingPerson(people, field)}
+            {@const snap = joins === undefined ? nearestName(people, field) : null}
+            {@const waiting = busy.has(card.id)}
+            <li
+              class="card"
+              class:chosen={chosen.has(card.id)}
+              class:drop={dropTarget === card.id}
+              aria-label={`Group of ${faceCount(card.size)}`}
+              draggable="true"
+              ondragstart={(event) => {
+                dragged = card.id;
+                event.dataTransfer?.setData("text/plain", String(card.id));
+              }}
+              ondragend={() => {
+                dragged = dropTarget = null;
+              }}
+              ondragover={(event) => {
+                if (dragged !== null && dragged !== card.id) {
+                  event.preventDefault();
+                  dropTarget = card.id;
+                }
+              }}
+              ondragleave={() => {
+                if (dropTarget === card.id) dropTarget = null;
+              }}
+              ondrop={(event) => {
                 event.preventDefault();
-                void name(card);
+                drop(card.id);
               }}
             >
-              <input
-                type="text"
-                aria-label={`Name for the group of ${faceCount(card.size)}`}
-                placeholder="Who is this?"
-                autocomplete="off"
-                list={`people-${String(card.id)}`}
-                maxlength="255"
-                value={field}
-                oninput={(event) => {
-                  typed[card.id] = event.currentTarget.value;
-                }}
-              />
-              <datalist id={`people-${String(card.id)}`}>
-                {#each offered as person (person.id)}
-                  <option value={person.name}></option>
-                {/each}
-              </datalist>
-              <button type="submit" disabled={waiting || field.trim() === ""}>Name</button>
-            </form>
-            {#if joins !== undefined}
-              <p class="hint muted">Adds them to {joins.name} ({faceCount(joins.face_count)}).</p>
-            {/if}
-          </li>
-        {/each}
-      </ul>
+              <div class="card-head">
+                <label class="pick">
+                  <input
+                    type="checkbox"
+                    aria-label={`Select the group of ${faceCount(card.size)} to merge`}
+                    checked={chosen.has(card.id)}
+                    onchange={() => {
+                      chosen = toggled(chosen, card.id);
+                    }}
+                  />
+                  {faceCount(card.size)}
+                </label>
+                <button type="button" class="quiet" disabled={waiting} onclick={() => ignore(card)}
+                  >Ignore this person</button
+                >
+              </div>
 
-      {#if cards.length < total}
-        <button type="button" class="more" disabled={loadingMore} onclick={() => load(true)}>
-          {loadingMore ? "Loading…" : `Show more (${String(total - cards.length)} left)`}
-        </button>
+              <ul class="faces">
+                {#each card.face_ids as faceId (faceId)}
+                  <li>
+                    <button
+                      type="button"
+                      class="face"
+                      aria-pressed={picked.includes(faceId)}
+                      aria-label={`Face ${String(faceId)}`}
+                      onclick={() => {
+                        selection = toggledFace(selection, card.id, faceId);
+                      }}
+                    >
+                      <img src={cropUrl(faceId)} alt="" loading="lazy" draggable="false" />
+                    </button>
+                  </li>
+                {/each}
+              </ul>
+              {#if card.face_ids.length < card.size}
+                <button type="button" class="link" disabled={waiting} onclick={() => showAll(card)}
+                  >Show all {card.size}</button
+                >
+              {/if}
+
+              {#if picked.length > 0}
+                <div class="picked" role="group" aria-label="Selected faces">
+                  <span class="muted">{picked.length} selected</span>
+                  {#if picked.length < card.size}
+                    <button type="button" disabled={waiting} onclick={() => split(card)}
+                      >Split out</button
+                    >
+                  {/if}
+                  <button type="button" disabled={waiting} onclick={() => reject(card)}
+                    >Not a face</button
+                  >
+                  <button
+                    type="button"
+                    class="quiet"
+                    onclick={() => {
+                      selection = withoutCard(selection, card.id);
+                    }}>Clear</button
+                  >
+                </div>
+              {/if}
+
+              <form
+                class="naming"
+                onsubmit={(event) => {
+                  event.preventDefault();
+                  void name(card);
+                }}
+              >
+                <input
+                  type="text"
+                  aria-label={`Name for the group of ${faceCount(card.size)}`}
+                  placeholder="Who is this?"
+                  autocomplete="off"
+                  list={`people-${String(card.id)}`}
+                  maxlength="255"
+                  value={field}
+                  oninput={(event) => {
+                    typed[card.id] = event.currentTarget.value;
+                  }}
+                />
+                <datalist id={`people-${String(card.id)}`}>
+                  {#each offered as person (person.id)}
+                    <option value={person.name}></option>
+                  {/each}
+                </datalist>
+                <button type="submit" disabled={waiting || field.trim() === ""}>Name</button>
+              </form>
+              {#if joins !== undefined}
+                <p class="hint muted">Adds them to {joins.name} ({faceCount(joins.face_count)}).</p>
+              {:else if snap !== null}
+                <p class="hint">
+                  <button
+                    type="button"
+                    class="link"
+                    onclick={() => {
+                      typed[card.id] = snap.name;
+                    }}>Did you mean {snap.name}?</button
+                  >
+                </p>
+              {/if}
+            </li>
+          {/each}
+        </ul>
+
+        {#if cards.length < total}
+          <button type="button" class="more" disabled={loadingMore} onclick={() => load(true)}>
+            {loadingMore ? "Loading…" : `Show more (${String(total - cards.length)} left)`}
+          </button>
+        {/if}
       {/if}
-    {/if}
-  </section>
+    </section>
+  {/if}
 {/if}
 
 <style>
@@ -414,13 +446,22 @@
   }
 
   .people li {
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    font-size: 0.875rem;
+  }
+
+  .person-link {
     display: inline-flex;
     align-items: baseline;
     gap: 0.4rem;
     padding: 0.25rem 0.75rem;
-    border: 1px solid var(--border);
-    border-radius: 999px;
-    font-size: 0.875rem;
+    color: inherit;
+    text-decoration: none;
+  }
+
+  .person-link:hover .person-name {
+    text-decoration: underline;
   }
 
   .person-name {
