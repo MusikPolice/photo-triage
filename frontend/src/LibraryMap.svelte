@@ -46,7 +46,9 @@
     COLOUR_BY,
     COLOUR_BY_LABELS,
     legend,
+    personColours,
     pointColours,
+    type PersonColours,
     type ColourBy,
     type Rgb,
     type Theme,
@@ -94,7 +96,13 @@
     withPerson,
     type PersonRef,
   } from "./lib/person-filter";
-  import { getPeople, type PersonSummary } from "./lib/people";
+  import {
+    assignedSummary,
+    assignFaces,
+    getColouring,
+    getPeople,
+    type PersonSummary,
+  } from "./lib/people";
 
   interface Props {
     /** The layout version from the activity feed, or null before the first fit or
@@ -177,7 +185,21 @@
     };
   });
 
-  const shownLegend = $derived(legend(points, colourBy, theme));
+  /** Who colours the map by person, fetched when that overlay is chosen. */
+  let personColouring = $state.raw<PersonColours | null>(null);
+  $effect(() => {
+    if (colourBy !== "person") return;
+    getColouring().then(
+      (found) => {
+        personColouring = personColours(found);
+      },
+      () => {
+        personColouring = null; // everyone grey, as with no one named
+      },
+    );
+  });
+
+  const shownLegend = $derived(legend(points, colourBy, theme, personColouring));
 
   /** The lasso and bulk actions are for desktop: a mouse or trackpad (plan §6.4). */
   const desktopQuery = matchMedia("(hover: hover) and (pointer: fine)");
@@ -273,6 +295,20 @@
       onTrashed(result.moved, trashSummary(result));
     } catch (error) {
       actionStatus = failed("move them to the trash", error);
+    } finally {
+      acting = false;
+    }
+  }
+
+  async function assignSelected(personId: number): Promise<void> {
+    const person = named.find((p) => p.id === personId);
+    if (person === undefined) return;
+    acting = true;
+    actionStatus = null;
+    try {
+      actionStatus = assignedSummary(person.name, await assignFaces([...selected], personId));
+    } catch (error) {
+      actionStatus = failed("assign the person", error);
     } finally {
       acting = false;
     }
@@ -650,7 +686,13 @@
     if (parent === null || shown === null || shown.count === 0) return;
     // Read here, so a change of any redraws the dots.
     const found = highlighted;
-    const base = pointColours(shown, colourBy, theme, cssColour(parent, "--map-dot"));
+    const base = pointColours(
+      shown,
+      colourBy,
+      theme,
+      cssColour(parent, "--map-dot"),
+      personColouring,
+    );
     baseColours = base;
     const colours = shade(base, found?.mask ?? null);
     dots = dotsLayer(shown, colours);
@@ -1000,6 +1042,23 @@
               >Remove tag</button
             >
           </form>
+          {#if named.length > 0}
+            <select
+              aria-label="Assign to a person"
+              disabled={acting}
+              onfocus={loadNamed}
+              onchange={(event) => {
+                const id = Number(event.currentTarget.value);
+                event.currentTarget.value = "";
+                if (id > 0) void assignSelected(id);
+              }}
+            >
+              <option value="">Assign to a person…</option>
+              {#each choosable(named, []) as person (person.id)}
+                <option value={person.id}>{person.name}</option>
+              {/each}
+            </select>
+          {/if}
           <button type="button" class="link" onclick={clearSelection}>Clear</button>
           {#if actionStatus !== null}
             <p class="action-status" role="status">{actionStatus}</p>

@@ -9,6 +9,13 @@
  *   clears 2:1 against each surface, so no dot fades into the background.
  * - **Quality** is sequential on the same blue ramp, from the lowest composite score
  *   (0) to the highest (1): one overlay shows at a time, so it needs no second hue.
+ * - **Person** is categorical: the three people in the most items take the palette's
+ *   first three slots, blue, orange and aqua, in that order, the only three that stay
+ *   apart on a scatter for every pair, colour-blind readers included (worst ΔE 9.2
+ *   light, 9.4 dark; normal vision 24.0, 20.9). Everyone else, and no one, is one
+ *   grey, picked per theme to stay apart from all three (normal vision ≥ 17.8 light,
+ *   19.6 dark). Which slot is whose comes from the whole library, so a filter never
+ *   repaints anyone: colour follows the person, not their rank on the map.
  * - **Unknown** dates, and items not scored yet, are a neutral grey, named in the
  *   legend. It's apart from both ends of the ramp: ΔE 18.3 from the light theme's pale
  *   end, 24.5 from the dark theme's dark end (dataviz validator, normal vision).
@@ -18,13 +25,14 @@
 
 import { MediaKind, NO_DAY, NOT_SCORED, QUALITY_STEPS, type MapPoints } from "./map-points";
 
-export type ColourBy = "none" | "year" | "media" | "quality";
-export const COLOUR_BY: readonly ColourBy[] = ["none", "year", "media", "quality"];
+export type ColourBy = "none" | "year" | "media" | "quality" | "person";
+export const COLOUR_BY: readonly ColourBy[] = ["none", "year", "media", "quality", "person"];
 export const COLOUR_BY_LABELS: Record<ColourBy, string> = {
   none: "None",
   year: "Year",
   media: "Type",
   quality: "Quality",
+  person: "Person",
 };
 
 export type Theme = "light" | "dark";
@@ -65,6 +73,36 @@ export const MEDIA_COLOURS: Record<Theme, { photo: string; video: string }> = {
 };
 
 export const UNKNOWN_COLOUR: Record<Theme, string> = { light: "#7d8188", dark: "#8a8f96" };
+
+/** The palette's first three categorical slots, for the three people colouring. */
+export const PERSON_COLOURS: Record<Theme, readonly string[]> = {
+  light: ["#2a78d6", "#eb6834", "#1baf7a"],
+  dark: ["#3987e5", "#d95926", "#199e70"],
+};
+/** Everyone else, and no one: apart from all three of the people's colours. */
+export const PERSON_OTHER: Record<Theme, string> = { light: "#5a5e65", dark: "#b0b4ba" };
+
+/** Who colours the map by person: the people, in their colours' order, and each
+ * item's place among them. */
+export interface PersonColours {
+  names: string[];
+  slotOf: ReadonlyMap<number, number>;
+}
+
+/** The colouring the API gives (`GET /api/people/colouring`) as slots by item. */
+export function personColours(colouring: {
+  people: readonly { id: number; name: string }[];
+  item_ids: readonly number[];
+  person_ids: readonly number[];
+}): PersonColours {
+  const slot = new Map(colouring.people.map((person, n) => [person.id, n]));
+  const slotOf = new Map<number, number>();
+  colouring.item_ids.forEach((itemId, n) => {
+    const found = slot.get(colouring.person_ids[n] ?? -1);
+    if (found !== undefined) slotOf.set(itemId, found);
+  });
+  return { names: colouring.people.map((person) => person.name), slotOf };
+}
 
 export function hexToRgb(hex: string): Rgb {
   const value = /^#([0-9a-f]{6})$/i.exec(hex)?.[1];
@@ -121,18 +159,22 @@ export function qualityColour(score: number, theme: Theme): Rgb {
   return rampColour(YEAR_RAMP[theme], score / QUALITY_STEPS);
 }
 
-/** Every point's colour, as RGB triples for deck.gl's `getFillColor`. */
+/** Every point's colour, as RGB triples for deck.gl's `getFillColor`. `people` is
+ * who colours by person: until it's known, everyone is the grey. */
 export function pointColours(
   points: MapPoints,
   by: ColourBy,
   theme: Theme,
   plain: Rgb,
+  people: PersonColours | null = null,
 ): Uint8Array {
   const out = new Uint8Array(points.count * 3);
   const range = by === "year" ? yearRange(points.days) : null;
   const unknown = hexToRgb(UNKNOWN_COLOUR[theme]);
   const photo = hexToRgb(MEDIA_COLOURS[theme].photo);
   const video = hexToRgb(MEDIA_COLOURS[theme].video);
+  const personHues = PERSON_COLOURS[theme].map(hexToRgb);
+  const other = hexToRgb(PERSON_OTHER[theme]);
   for (let i = 0; i < points.count; i++) {
     let colour = plain;
     if (by === "media") {
@@ -142,6 +184,9 @@ export function pointColours(
       colour = year === null || range === null ? unknown : yearColour(year, range, theme);
     } else if (by === "quality") {
       colour = qualityColour(points.quality[i] ?? NOT_SCORED, theme);
+    } else if (by === "person") {
+      const slot = people?.slotOf.get(points.ids[i] ?? -1);
+      colour = slot === undefined ? other : (personHues[slot] ?? other);
     }
     out.set(colour, 3 * i);
   }
@@ -164,7 +209,25 @@ export type Legend =
     };
 
 /** What the legend shows for `by`, given the points on the map. */
-export function legend(points: MapPoints | null, by: ColourBy, theme: Theme): Legend {
+export function legend(
+  points: MapPoints | null,
+  by: ColourBy,
+  theme: Theme,
+  people: PersonColours | null = null,
+): Legend {
+  if (by === "person") {
+    const names = people?.names ?? [];
+    return {
+      kind: "swatches",
+      entries: [
+        ...names.map((name, n) => ({ label: name, colour: PERSON_COLOURS[theme][n] ?? "" })),
+        {
+          label: names.length === 0 ? "No one named yet" : "Anyone else",
+          colour: PERSON_OTHER[theme],
+        },
+      ],
+    };
+  }
   if (by === "media") {
     const colours = MEDIA_COLOURS[theme];
     return {

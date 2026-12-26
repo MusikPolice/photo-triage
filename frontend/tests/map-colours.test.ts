@@ -4,6 +4,9 @@ import {
   hexToRgb,
   legend,
   MEDIA_COLOURS,
+  PERSON_COLOURS,
+  PERSON_OTHER,
+  personColours,
   pointColours,
   qualityColour,
   rampColour,
@@ -212,5 +215,72 @@ describe("quality", () => {
     // The validated pair (dataviz validator, normal vision ΔE ≥ 15): pinned here so
     // a change to either is a deliberate one.
     expect(UNKNOWN_COLOUR).toEqual({ light: "#7d8188", dark: "#8a8f96" });
+  });
+});
+
+describe("colouring by person", () => {
+  // ids 10..15
+  const library = (ids: number[]): MapPoints => ({
+    version: 1,
+    count: ids.length,
+    ids: Uint32Array.from(ids),
+    positions: new Float32Array(ids.length * 2),
+    days: new Int32Array(ids.length).fill(NO_DAY),
+    kinds: new Uint8Array(ids.length).fill(MediaKind.photo),
+    quality: new Uint8Array(ids.length),
+  });
+  const colouring = personColours({
+    people: [
+      { id: 7, name: "Ada" },
+      { id: 3, name: "Bo" },
+      { id: 9, name: "Cy" },
+    ],
+    item_ids: [10, 11, 12, 14],
+    person_ids: [7, 3, 9, 7],
+  });
+  const plain: [number, number, number] = [0, 0, 0];
+
+  function colourOf(points: MapPoints, id: number, theme: "light" | "dark" = "light"): number[] {
+    const out = pointColours(points, "person", theme, plain, colouring);
+    const i = [...points.ids].indexOf(id);
+    return [...out.slice(3 * i, 3 * i + 3)];
+  }
+
+  it("gives each of the three people their slot's colour, and everyone else the grey", () => {
+    const all = library([10, 11, 12, 13, 14, 15]);
+    expect(colourOf(all, 10)).toEqual([...hexToRgb(PERSON_COLOURS.light[0] ?? "")]);
+    expect(colourOf(all, 11)).toEqual([...hexToRgb(PERSON_COLOURS.light[1] ?? "")]);
+    expect(colourOf(all, 12)).toEqual([...hexToRgb(PERSON_COLOURS.light[2] ?? "")]);
+    expect(colourOf(all, 13)).toEqual([...hexToRgb(PERSON_OTHER.light)]);
+    expect(colourOf(all, 12, "dark")).toEqual([...hexToRgb(PERSON_COLOURS.dark[2] ?? "")]);
+  });
+
+  it("follows the person, not their rank: a filter repaints no one", () => {
+    // Ada's items filtered away: Bo and Cy keep their colours, not Ada's slot.
+    const all = library([10, 11, 12, 13, 14, 15]);
+    const fewer = library([11, 12, 13]);
+    for (const id of [11, 12, 13]) expect(colourOf(fewer, id)).toEqual(colourOf(all, id));
+  });
+
+  it("names the people in the legend, then everyone else", () => {
+    const shown = legend(library([10]), "person", "light", colouring);
+    expect(shown).toEqual({
+      kind: "swatches",
+      entries: [
+        { label: "Ada", colour: PERSON_COLOURS.light[0] },
+        { label: "Bo", colour: PERSON_COLOURS.light[1] },
+        { label: "Cy", colour: PERSON_COLOURS.light[2] },
+        { label: "Anyone else", colour: PERSON_OTHER.light },
+      ],
+    });
+    expect(legend(library([10]), "person", "dark", null)).toEqual({
+      kind: "swatches",
+      entries: [{ label: "No one named yet", colour: PERSON_OTHER.dark }],
+    });
+  });
+
+  it("makes everyone grey until it knows who's who", () => {
+    const out = pointColours(library([10]), "person", "light", plain, null);
+    expect([...out]).toEqual([...hexToRgb(PERSON_OTHER.light)]);
   });
 });

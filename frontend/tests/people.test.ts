@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   afterMerge,
+  assignedSummary,
   afterRemoving,
   cropUrl,
   editDistance,
@@ -205,5 +206,23 @@ describe("the suggestions after naming", () => {
     const fetchFn = vi.fn<typeof fetch>(() => Promise.resolve(Response.json(suggestions)));
     expect(await getSuggestions(4, fetchFn)).toEqual(suggestions);
     expect(fetchFn).toHaveBeenCalledWith("/api/people/4/suggestions", expect.anything());
+  });
+});
+
+describe("a lasso assignment's summary", () => {
+  it("says how many were assigned, and why the rest were skipped", () => {
+    expect(assignedSummary("Ada", { assigned: [1], skipped: [] })).toBe("Assigned Ada to 1 item.");
+    expect(
+      assignedSummary("Ada", {
+        assigned: [1, 2, 3],
+        skipped: [
+          { id: 4, reason: "no face to name" },
+          { id: 5, reason: "no face to name" },
+          { id: 6, reason: "2 faces to name, not one" },
+        ],
+      }),
+    ).toBe(
+      "Assigned Ada to 3 items. 3 skipped: no face to name (2), 2 faces to name, not one (1).",
+    );
   });
 });
