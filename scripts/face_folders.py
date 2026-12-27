@@ -184,7 +184,9 @@ def label(low: float, high: float, fmt: str) -> str:
     return f"{low:{fmt}}+" if high == np.inf else f"{low:{fmt}}-{high:{fmt}}"
 
 
-def write(base: Path, only: set[str], min_score: float, min_size: int) -> None:
+def write(
+    base: Path, only: set[str], min_score: float, min_size: int, size_bands: tuple[float, ...]
+) -> None:
     if base.resolve().is_relative_to(REPO):
         sys.exit(f"{base} is in the repo: the crops must stay out of it")
     faces = load(connect())
@@ -208,7 +210,7 @@ def write(base: Path, only: set[str], min_score: float, min_size: int) -> None:
             print(f"score {label(low, high, '.1f'):<8} {len(rows):>7,} faces")
     if "size" in only:
         good = scored[faces.score[scored] >= min_score]
-        for low, high in bands(SIZE_BANDS):
+        for low, high in bands(size_bands):
             rows = good[(faces.size_px[good] >= low) & (faces.size_px[good] < high)]
             writer.band(
                 out / "size" / label(low, high, ".0f"),
@@ -383,6 +385,13 @@ def main() -> None:
         default=40,
         help="px on the shorter side for clusters and recognition (40)",
     )
+    parser.add_argument(
+        "--size-bands",
+        nargs="+",
+        type=float,
+        default=SIZE_BANDS,
+        help="the size bands' edges, in px; the last band is open (20 30 40 50 60 80)",
+    )
     parser.add_argument("--tally", action="store_true")
     parser.add_argument("--report", action="store_true")
     args = parser.parse_args()
@@ -391,7 +400,7 @@ def main() -> None:
     elif args.tally:
         tally(args.dir)
     else:
-        write(args.dir, set(args.only), args.min_score, args.min_size)
+        write(args.dir, set(args.only), args.min_score, args.min_size, tuple(args.size_bands))
 
 
 if __name__ == "__main__":
