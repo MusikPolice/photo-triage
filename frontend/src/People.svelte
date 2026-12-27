@@ -17,7 +17,6 @@
     ignoreCluster,
     mergeClusters,
     nearestName,
-    nextSuggestion,
     personFromSearch,
     personHref,
     nameCluster,
@@ -36,6 +35,7 @@
   import { getConfirmCount, toConfirm } from "./lib/confirm";
   import { ROUTE_HREF } from "./lib/route";
   import PersonView from "./PersonView.svelte";
+  import SuggestionDialog from "./SuggestionDialog.svelte";
 
   interface Props {
     /** The page's query: `?person=ID` shows that person's faces. */
@@ -63,41 +63,52 @@
   let typed = $state<Record<number, string>>({});
   /** Cards with an action in flight. */
   let busy = $state.raw<ReadonlySet<number>>(new Set());
-  /** After naming: the person, and the cards that may be them too, until each is
-   * answered ("Is this also NAME?"). */
-  let asking = $state<{ name: string; suggestions: Suggestion[]; answered: Set<number> } | null>(
+  /** After naming: the person, and the cards that may be them too, asked about in
+   * a modal ("Is this also NAME?"). */
+  let asking = $state.raw<{ personId: number; name: string; suggestions: Suggestion[] } | null>(
     null,
-  );
-  const question = $derived(
-    asking === null ? null : nextSuggestion(asking.suggestions, asking.answered),
   );
 
   async function askAbout(personId: number, name: string): Promise<void> {
     try {
       const found = await getSuggestions(personId);
-      asking = found.length > 0 ? { name, suggestions: found, answered: new Set() } : null;
+      asking = found.length > 0 ? { personId, name, suggestions: found } : null;
     } catch {
       asking = null; // suggestions are a help, not a step
     }
   }
 
-  function answered(cardId: number): void {
-    if (asking !== null) asking = { ...asking, answered: new Set([...asking.answered, cardId]) };
+  /** A suggestion answered: the card's faces left to name, or none. */
+  function onSuggestedCard(cardId: number, left: ClusterCard | null): void {
+    if (left === null) {
+      if (cards.some((c) => c.id === cardId)) total = Math.max(0, total - 1);
+      cards = cards.filter((c) => c.id !== cardId);
+      forget([cardId]);
+    } else {
+      cards = cards.map((c) => (c.id === cardId ? left : c));
+      selection = withoutCard(selection, cardId);
+    }
   }
 
-  async function sayYes(suggestion: Suggestion): Promise<void> {
-    if (asking === null) return;
-    const name = asking.name;
-    answered(suggestion.card.id);
-    await act([suggestion.card.id], "name them", async () => {
-      const result = await nameCluster(suggestion.card.id, name);
-      if (cards.some((c) => c.id === suggestion.card.id)) {
-        cards = cards.filter((c) => c.id !== suggestion.card.id);
-        total = Math.max(0, total - 1);
-      }
+  /** A suggestion's answer taken back: the card as it was. */
+  function onRestoredCard(card: ClusterCard): void {
+    if (cards.some((c) => c.id === card.id)) {
+      cards = cards.map((c) => (c.id === card.id ? card : c));
+    } else {
+      cards = [card, ...cards];
+      total += 1;
+    }
+  }
+
+  async function onAsked(summary: string): Promise<void> {
+    asking = null;
+    if (summary !== "") message = `${message ?? ""} ${summary}`.trim();
+    try {
       people = await getPeople();
-      message = `Named ${faceCount(result.faces)} ${name}.`;
-    });
+      confirming = await getConfirmCount();
+    } catch {
+      // The counts catch up on the next load.
+    }
   }
 
   /** The card being dragged onto another, on desktop. */
@@ -247,29 +258,6 @@
   {:else if !loaded}
     <p class="muted">Loading…</p>
   {:else}
-    {#if asking !== null && question !== null}
-      <section class="ask" aria-label="Suggestion">
-        <p class="ask-title">Is this also {asking.name}?</p>
-        <ul class="faces">
-          {#each question.card.face_ids.slice(0, 8) as faceId (faceId)}
-            <li><img src={cropUrl(faceId)} alt="" loading="lazy" /></li>
-          {/each}
-        </ul>
-        <p class="muted">{faceCount(question.card.size)}</p>
-        <div class="picked">
-          <button type="button" disabled={busy.size > 0} onclick={() => sayYes(question)}
-            >Yes, {asking.name}</button
-          >
-          <button
-            type="button"
-            onclick={() => {
-              answered(question.card.id);
-            }}>No</button
-          >
-        </div>
-      </section>
-    {/if}
-
     {#if confirming > 0}
       <p class="confirm-link"><a href={ROUTE_HREF.confirm}>{toConfirm(confirming)}</a></p>
     {/if}
@@ -461,6 +449,19 @@
   {/if}
 {/if}
 
+{#if asking !== null}
+  <SuggestionDialog
+    personId={asking.personId}
+    name={asking.name}
+    suggestions={asking.suggestions}
+    onCard={onSuggestedCard}
+    onRestore={onRestoredCard}
+    onClose={(summary: string) => {
+      void onAsked(summary);
+    }}
+  />
+{/if}
+
 <style>
   .title {
     display: flex;
@@ -512,36 +513,6 @@
   .confirm-link {
     margin: 0 0 1.25rem;
     font-weight: 600;
-  }
-
-  .ask {
-    margin-bottom: 1.5rem;
-    padding: 0.75rem;
-    border: 1px solid var(--map-dot);
-    border-radius: 0.5rem;
-  }
-
-  .ask-title {
-    margin: 0 0 0.5rem;
-    font-weight: 600;
-  }
-
-  .ask .faces {
-    max-width: 24rem;
-    margin-bottom: 0.25rem;
-  }
-
-  .ask img {
-    display: block;
-    width: 100%;
-    aspect-ratio: 1;
-    border-radius: 0.375rem;
-    object-fit: cover;
-  }
-
-  .ask .muted {
-    margin: 0 0 0.5rem;
-    font-size: 0.875rem;
   }
 
   .people {

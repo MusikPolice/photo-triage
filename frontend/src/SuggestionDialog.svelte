@@ -1,0 +1,406 @@
+<script lang="ts">
+  /* "Is this also NAME?" after naming a card (plan §6.9 step 3), as a modal, so it's
+   * answered wherever the page is scrolled. Each suggested card in turn, nearest
+   * first, with all of its faces. Yes names the card; No remembers that its faces
+   * aren't them; "Some of them" names the faces picked and remembers the rest as
+   * not them, for a card that's partly them; Skip moves on and records nothing.
+   * Undo takes back the last answer. On a desktop, y, n, s and u do the same, and
+   * Escape stops asking. */
+  import {
+    answerSuggestion,
+    cropUrl,
+    faceCount,
+    getClusterFaces,
+    suggestionKey,
+    undoSuggestion,
+    type ClusterCard,
+    type Suggestion,
+    type SuggestionAnswer,
+    type SuggestionAnswered,
+  } from "./lib/people";
+  import { toggled } from "./lib/trash";
+
+  interface Props {
+    personId: number;
+    name: string;
+    suggestions: readonly Suggestion[];
+    /** An answer changed the card: what's left of it to name, or null if none is. */
+    onCard: (cardId: number, left: ClusterCard | null) => void;
+    /** An answer was taken back: the card as it was before. */
+    onRestore: (card: ClusterCard) => void;
+    onClose: (summary: string) => void;
+  }
+
+  const { personId, name, suggestions, onCard, onRestore, onClose }: Props = $props();
+
+  let dialog = $state<HTMLDialogElement | null>(null);
+  let at = $state(0);
+  let faces = $state.raw<number[] | null>(null);
+  let picking = $state(false);
+  let picked = $state.raw<ReadonlySet<number>>(new Set());
+  let busy = $state(false);
+  let failure = $state<string | null>(null);
+  /** The answers given, latest last, for Undo. */
+  let given = $state.raw<{ at: number; answer: SuggestionAnswer; done: SuggestionAnswered }[]>([]);
+  let named = $state(0);
+
+  const asking = $derived(suggestions[at] ?? null);
+
+  $effect(() => {
+    if (dialog === null || dialog.open) return;
+    dialog.showModal();
+    dialog.focus();
+  });
+
+  $effect(() => {
+    // All of the card's faces, to judge and pick from.
+    const card = asking?.card;
+    faces = null;
+    picking = false;
+    picked = new Set();
+    if (card === undefined) return;
+    let current = true;
+    getClusterFaces(card.id).then(
+      (ids) => {
+        if (current) faces = ids;
+      },
+      () => {
+        if (current) faces = [...card.face_ids];
+      },
+    );
+    return () => {
+      current = false;
+    };
+  });
+
+  function describe(error: unknown): string {
+    return error instanceof Error ? error.message : String(error);
+  }
+
+  function summary(): string {
+    return named > 0 ? `Named ${faceCount(named)} more ${name}.` : "";
+  }
+
+  function next(): void {
+    if (at + 1 >= suggestions.length) {
+      at = suggestions.length;
+      onClose(summary());
+    } else {
+      at += 1;
+    }
+  }
+
+  async function answer(what: SuggestionAnswer): Promise<void> {
+    if (asking === null || busy) return;
+    const card = asking.card;
+    const ids = what === "some" ? [...picked] : [];
+    if (what === "some" && ids.length === 0) return;
+    busy = true;
+    failure = null;
+    try {
+      const done = await answerSuggestion(personId, card.id, what, ids);
+      given = [...given, { at, answer: what, done }];
+      named += done.named.length;
+      const leaving = new Set(done.named);
+      const left = (faces ?? card.face_ids).filter((id) => !leaving.has(id));
+      onCard(
+        card.id,
+        what === "yes" || left.length === 0
+          ? null
+          : { ...card, size: card.size - done.named.length, face_ids: left.slice(0, 12) },
+      );
+      next();
+    } catch (error) {
+      failure = `Couldn't answer: ${describe(error)}`;
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function undo(): Promise<void> {
+    const last = given.at(-1);
+    if (last === undefined || busy) return;
+    busy = true;
+    failure = null;
+    try {
+      const card = suggestions[last.at]?.card;
+      if (card === undefined) return;
+      await undoSuggestion(personId, card.id, last.done);
+      given = given.slice(0, -1);
+      named -= last.done.named.length;
+      onRestore(card);
+      at = last.at;
+    } catch (error) {
+      failure = `Couldn't undo: ${describe(error)}`;
+    } finally {
+      busy = false;
+    }
+  }
+
+  function stop(): void {
+    dialog?.close();
+    onClose(summary());
+  }
+
+  function onKey(event: KeyboardEvent): void {
+    const action = suggestionKey({
+      key: event.key,
+      metaKey: event.metaKey,
+      ctrlKey: event.ctrlKey,
+      altKey: event.altKey,
+      target: event.target instanceof HTMLElement ? event.target : null,
+    });
+    if (action === null) return;
+    event.preventDefault();
+    if (action === "undo") void undo();
+    else if (action === "skip") {
+      if (!busy) next();
+    } else if (!picking) void answer(action);
+  }
+
+  function toggle(faceId: number): void {
+    picked = toggled(picked, faceId);
+  }
+</script>
+
+<dialog
+  bind:this={dialog}
+  class="suggest"
+  tabindex="-1"
+  aria-labelledby="suggest-title"
+  onkeydown={onKey}
+  oncancel={(event) => {
+    event.preventDefault();
+    stop();
+  }}
+>
+  {#if asking !== null}
+    <div class="head">
+      <h2 id="suggest-title">
+        {picking ? `Which are ${name}?` : `Is this also ${name}?`}
+      </h2>
+      <span class="muted">{String(at + 1)} of {String(suggestions.length)}</span>
+    </div>
+    <p class="muted">
+      {faceCount(asking.card.size)}{picking ? ". Tap the faces that are them." : ""}
+    </p>
+    {#if faces === null}
+      <p class="muted">Loading…</p>
+    {:else}
+      <ul class="faces" class:picking>
+        {#each faces as faceId (faceId)}
+          <li>
+            {#if picking}
+              <button
+                type="button"
+                class="face"
+                aria-pressed={picked.has(faceId)}
+                aria-label={picked.has(faceId)
+                  ? `Face ${String(faceId)}, picked`
+                  : `Face ${String(faceId)}`}
+                onclick={() => {
+                  toggle(faceId);
+                }}
+              >
+                <img src={cropUrl(faceId)} alt="" loading="lazy" />
+              </button>
+            {:else}
+              <img src={cropUrl(faceId)} alt="" loading="lazy" />
+            {/if}
+          </li>
+        {/each}
+      </ul>
+    {/if}
+    {#if failure !== null}
+      <p class="failure" role="alert">{failure}</p>
+    {/if}
+    <div class="answers">
+      {#if picking}
+        <button
+          type="button"
+          class="yes"
+          disabled={busy || picked.size === 0}
+          onclick={() => answer("some")}>Name these {String(picked.size)}</button
+        >
+        <button
+          type="button"
+          disabled={busy}
+          onclick={() => {
+            picking = false;
+            picked = new Set();
+          }}>Back</button
+        >
+      {:else}
+        <button type="button" class="yes" disabled={busy} onclick={() => answer("yes")}
+          >Yes, {name}<span class="key" aria-hidden="true">y</span></button
+        >
+        <button
+          type="button"
+          disabled={busy || faces === null || faces.length < 2}
+          onclick={() => {
+            picking = true;
+          }}>Some of them</button
+        >
+        <button type="button" disabled={busy} onclick={() => answer("no")}
+          >No<span class="key" aria-hidden="true">n</span></button
+        >
+        <button type="button" disabled={busy} onclick={next}
+          >Skip<span class="key" aria-hidden="true">s</span></button
+        >
+      {/if}
+    </div>
+    <div class="foot">
+      <button type="button" class="link" disabled={busy || given.length === 0} onclick={undo}
+        >Undo<span class="key" aria-hidden="true">u</span></button
+      >
+      <button type="button" class="link" onclick={stop}>Stop asking</button>
+    </div>
+  {/if}
+</dialog>
+
+<style>
+  .suggest {
+    width: min(40rem, calc(100vw - 2rem));
+    max-height: calc(100dvh - 2rem);
+    padding: 1rem;
+    border: 1px solid var(--border);
+    border-radius: 0.5rem;
+    background: var(--bg);
+    color: inherit;
+  }
+
+  .suggest::backdrop {
+    background: rgb(0 0 0 / 50%);
+  }
+
+  .suggest:focus {
+    outline: none;
+  }
+
+  .head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.25rem 1rem;
+  }
+
+  h2 {
+    margin: 0;
+    font-size: 1.25rem;
+  }
+
+  p {
+    margin: 0.25rem 0 0.75rem;
+  }
+
+  .muted {
+    color: var(--muted);
+  }
+
+  .failure {
+    color: var(--alert);
+  }
+
+  .faces {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(4.5rem, 1fr));
+    gap: 0.375rem;
+    max-height: 50dvh;
+    margin: 0 0 1rem;
+    padding: 0;
+    overflow-y: auto;
+    list-style: none;
+  }
+
+  .faces img {
+    display: block;
+    width: 100%;
+    aspect-ratio: 1;
+    border-radius: 0.375rem;
+    object-fit: cover;
+  }
+
+  .face {
+    display: block;
+    width: 100%;
+    padding: 0;
+    border: 3px solid transparent;
+    border-radius: 0.5rem;
+    background: none;
+    cursor: pointer;
+  }
+
+  .face[aria-pressed="true"] {
+    border-color: var(--map-dot);
+  }
+
+  .face[aria-pressed="false"] img {
+    opacity: 0.6;
+  }
+
+  .answers,
+  .foot {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 0.75rem;
+  }
+
+  .foot {
+    justify-content: space-between;
+    margin-top: 0.75rem;
+  }
+
+  .answers button {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.5rem 1rem;
+  }
+
+  button {
+    padding: 0.3rem 0.8rem;
+    border: 1px solid var(--border);
+    border-radius: 0.375rem;
+    background: var(--header-bg);
+    color: inherit;
+    font: inherit;
+    font-size: 0.875rem;
+    cursor: pointer;
+  }
+
+  button.yes {
+    border-color: var(--map-dot);
+  }
+
+  button:disabled {
+    cursor: default;
+    opacity: 0.6;
+  }
+
+  button.link {
+    display: inline-flex;
+    gap: 0.4rem;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--map-dot);
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+
+  .key {
+    padding: 0 0.3rem;
+    border: 1px solid var(--border);
+    border-radius: 0.25rem;
+    color: var(--muted);
+    font-size: 0.75rem;
+    text-decoration: none;
+  }
+
+  @media (pointer: coarse) {
+    .key {
+      display: none;
+    }
+  }
+</style>
