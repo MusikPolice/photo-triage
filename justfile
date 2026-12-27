@@ -200,6 +200,10 @@ quality-report *args:
 junk-folders *args:
     uv run --no-sync --project backend python scripts/junk_folders.py {{args}}
 
+# Folders of the dry run's face crops by band, outside the repo, for judging (#211)
+face-folders *args:
+    uv run --no-sync --project backend python scripts/face_folders.py {{args}}
+
 # Every pre-commit hook against every file
 pre-commit:
     pre-commit run --all-files
