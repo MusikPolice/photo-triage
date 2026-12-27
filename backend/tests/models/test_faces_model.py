@@ -118,10 +118,16 @@ def test_each_persons_faces_land_in_one_cluster(found: dict[str, NDArray[np.floa
     clusters_of = {
         person: [c for c, people in by_cluster.items() if person in people] for person in PEOPLE
     }
-    # The profile, too far turned to be like the rest, is a cluster of its own.
+    # The profile is turned far enough that it may stand alone, but it's never with
+    # anyone else.
     profile = clusters[names.index((PROFILE, 0))]
+    assert by_cluster[profile] == {"wilmore"}
     for person, ids in clusters_of.items():
-        mine = [c for c in ids if not (person == "wilmore" and c == profile)]
+        mine = [
+            c
+            for c in ids
+            if not (person == "wilmore" and c == profile and np.sum(clusters == c) == 1)
+        ]
         assert len(mine) == 1, person
         assert by_cluster[mine[0]] == {person}, person
     assert by_cluster[clusters[names.index(("background-face", 0))]] == {"background"}

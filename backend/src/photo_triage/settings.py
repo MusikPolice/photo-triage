@@ -203,24 +203,29 @@ class Settings(BaseSettings):
     Calibrated on the real library (#157): from 0.97 up, pairs are mostly burst shots
     of one moment; below, mostly the same subject in different shots."""
 
-    face_min_size: Annotated[int, Field(ge=1)] = 40
+    face_min_size: Annotated[int, Field(ge=1)] = 80
     """The shorter side of the smallest face kept, in the picture's pixels (plan
-    §6.9). Smaller ones are too blurred to recognise."""
+    §6.9). Calibrated on the real library (#211): about 45% of faces under 80 px were
+    too unclear to tell who it was, at any size from 20 px up, against 3% above."""
 
-    face_detection_threshold: Annotated[float, Field(ge=0, le=1)] = 0.5
-    """The detector score below which a face is dropped (plan §6.9). SCRFD's own
-    default; calibrated on the real library later in Phase 6."""
+    face_detection_threshold: Annotated[float, Field(ge=0, le=1)] = 0.6
+    """The detector score below which a face is dropped (plan §6.9). Calibrated on
+    the real library (#211): 38% of faces scoring 0.5 to 0.6 weren't faces, 19% from
+    0.6 to 0.7."""
     face_cluster_min_size: Annotated[int, Field(ge=2)] = 3
     """The fewest faces HDBSCAN makes a cluster of (plan §6.9 step 2); fewer are
-    clusters of one each. Calibrated on the real library later in Phase 6."""
+    clusters of one each. Calibrated on the real library (#211): at 5 or more, one
+    cluster took nine people's faces."""
     face_match_threshold: Annotated[float, Field(ge=0, le=1)] = 0.4
     """The cosine similarity to a labelled person's nearest faces at which an
     unassigned face is given that person by recognition (plan §6.9 step 4).
-    Calibrated on the real library later in Phase 6."""
+    Calibrated on the real library (#211): 3 of 300 faces from 0.4 up went to the
+    wrong person, 17% from 0.35 to 0.4."""
     face_match_borderline: Annotated[float, Field(ge=0, le=1)] = 0.3
     """The bottom of the borderline band: a face this alike to someone, but under
     `FACE_MATCH_THRESHOLD`, goes to the confirmation queue instead. At most the
-    threshold."""
+    threshold. Calibrated on the real library (#211): from 0.3 the queue's guesses
+    are right at least 65% of the time, from 0.25 to 0.3 only 38%."""
 
     trash_retention_days: Annotated[int, Field(ge=1)] = 30
     """Days a trashed file stays in the trash before it's purged (plan §6.8)."""

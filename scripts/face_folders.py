@@ -68,6 +68,8 @@ SHOWN = 100
 SCORE_BANDS = (0.3, 0.4, 0.5, 0.6, 0.7, 0.8)
 SIZE_BANDS = (20, 30, 40, 50, 60, 80)
 MIN_CLUSTER_SIZES = (3, 5, 8)
+CLUSTER_MIN = 3
+"""`FACE_CLUSTER_MIN_SIZE` in the dry run, for the report."""
 CLUSTERS_SHOWN = 25
 FACES_PER_CLUSTER = 12
 SIMILARITY_BANDS = (0.20, 0.25, 0.30, 0.35, 0.40, 0.45, 0.50, 0.55, 0.60)
@@ -337,8 +339,10 @@ def report() -> None:
     with_faces = one(f"SELECT count(DISTINCT f.item_id) FROM faces f {active}")
     items = one("SELECT count(*) FROM items WHERE status = 'active'")
     rejected = one(f"SELECT count(*) FROM faces f {active} AND f.rejected_at IS NOT NULL")
-    clusters = one("SELECT count(DISTINCT cluster_id) FROM faces WHERE cluster_id IS NOT NULL")
-    clustered = one(f"SELECT count(*) FROM faces f {active} AND f.cluster_id IS NOT NULL")
+    # Each face HDBSCAN left out is a cluster of one, so count the real ones.
+    sizes = "SELECT count(*) AS n FROM faces WHERE cluster_id IS NOT NULL GROUP BY cluster_id"
+    clusters = one(f"SELECT count(*) FROM ({sizes}) WHERE n >= {CLUSTER_MIN}")
+    clustered = one(f"SELECT coalesce(sum(n), 0) FROM ({sizes}) WHERE n >= {CLUSTER_MIN}")
     named = one(f"SELECT count(*) FROM faces f {active} AND f.person_id IS NOT NULL")
     by_recognition = one(f"SELECT count(*) FROM faces f {active} AND f.assigned_by = 'recognition'")
     queue = one(
@@ -350,7 +354,10 @@ def report() -> None:
         f"Faces: {faces:,} ({detected:,} detected) in {with_faces:,} of {items:,} items;"
         f" {rejected:,} marked not a face"
     )
-    print(f"Clusters: {clusters:,}, holding {clustered:,} faces ({clustered / max(faces, 1):.0%})")
+    print(
+        f"Clusters of {CLUSTER_MIN} or more: {clusters:,}, holding {clustered:,} faces"
+        f" ({clustered / max(faces, 1):.0%}); the rest stand alone"
+    )
     print(
         f"People named: {people:,}. Faces with a person: {named:,}, {by_recognition:,} of them"
         f" by recognition ({by_recognition / max(named, 1):.0%};"
