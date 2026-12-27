@@ -75,16 +75,24 @@ export function releaseFaceBeacon(
 
 /** The key that answers on a desktop, or null: y, n, and u for Undo. Ignored while
  * typing or with a modifier. */
-export function shortcut(event: {
+export interface KeyEvent {
   key: string;
   metaKey: boolean;
   ctrlKey: boolean;
   altKey: boolean;
   target: { tagName?: string } | null;
-}): "yes" | "no" | "undo" | null {
-  if (event.metaKey || event.ctrlKey || event.altKey) return null;
+}
+
+/** Whether a key is for a shortcut: not while typing in a field, nor with a
+ * modifier. */
+export function isShortcut(event: KeyEvent): boolean {
+  if (event.metaKey || event.ctrlKey || event.altKey) return false;
   const tag = event.target?.tagName ?? "";
-  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return null;
+  return tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT";
+}
+
+export function shortcut(event: KeyEvent): "yes" | "no" | "undo" | null {
+  if (!isShortcut(event)) return null;
   switch (event.key.toLowerCase()) {
     case "y":
       return "yes";
