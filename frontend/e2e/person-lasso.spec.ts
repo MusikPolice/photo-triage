@@ -43,5 +43,7 @@ test("lassoed items are assigned a person, and the count says how many", async (
   const after = (
     (await (await request.get(`/api/people/${String(personId)}`)).json()) as PersonSummary
   ).face_count;
-  expect(after - before).toBe(assigned);
+  // At least those: the assignment queues recognition, which can give the person
+  // more faces like them (the fake model's video frames are identical) meanwhile.
+  expect(after - before).toBeGreaterThanOrEqual(assigned);
 });
