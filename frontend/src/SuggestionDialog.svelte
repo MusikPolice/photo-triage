@@ -130,6 +130,7 @@
       named -= last.done.named.length;
       onRestore(card);
       at = last.at;
+      dialog?.focus(); // Undo is disabled now, and would take the focus with it
     } catch (error) {
       failure = `Couldn't undo: ${describe(error)}`;
     } finally {
@@ -163,12 +164,13 @@
   }
 </script>
 
+<svelte:window onkeydown={onKey} />
+
 <dialog
   bind:this={dialog}
   class="suggest"
   tabindex="-1"
   aria-labelledby="suggest-title"
-  onkeydown={onKey}
   oncancel={(event) => {
     event.preventDefault();
     stop();
