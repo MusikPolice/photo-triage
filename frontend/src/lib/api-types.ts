@@ -716,11 +716,55 @@ export interface paths {
      * Suggestions
      * @description The cards most likely to be the person too ("Is this also NAME?"), nearest
      *     first: those with a face at least `FACE_MATCH_BORDERLINE` alike to one of
-     *     theirs, by cosine similarity.
+     *     theirs, by cosine similarity. Faces answered no for them don't count.
      */
     get: operations["suggestions_api_people__person_id__suggestions_get"];
     put?: never;
     post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/people/{person_id}/suggestions/{cluster_id}/answer": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Answer Suggestion
+     * @description Answer "Is this also NAME?" about a card. Yes names all of its faces still to
+     *     label; no records each of them as not the person, and takes the person off any
+     *     recognition gave them; some names the faces picked and records the rest as not
+     *     the person. Returns the faces named and declined, for Undo.
+     */
+    post: operations["answer_suggestion_api_people__person_id__suggestions__cluster_id__answer_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/people/{person_id}/suggestions/{cluster_id}/undo": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Undo Suggestion
+     * @description Take back an answer about a card: the faces it named lose the person and stay
+     *     on the card, and its noes no longer count. Returns what was taken back.
+     */
+    post: operations["undo_suggestion_api_people__person_id__suggestions__cluster_id__undo_post"];
     delete?: never;
     options?: never;
     head?: never;
@@ -1080,6 +1124,12 @@ export interface components {
       /** Stages */
       stages: components["schemas"]["StageActivity"][];
       worker: components["schemas"]["WorkerActivity"];
+    };
+    /** AnswerSuggestion */
+    AnswerSuggestion: {
+      answer: components["schemas"]["SuggestionAnswer"];
+      /** Face Ids */
+      face_ids?: number[];
     };
     /** AssignFaces */
     AssignFaces: {
@@ -1664,6 +1714,23 @@ export interface components {
       similarity: number;
     };
     /**
+     * SuggestionAnswer
+     * @description An answer to "Is this also NAME?": the whole card, none of it, or the faces
+     *     picked.
+     * @enum {string}
+     */
+    SuggestionAnswer: "yes" | "no" | "some";
+    /**
+     * SuggestionAnswered
+     * @description What an answer did, to send back to undo it.
+     */
+    SuggestionAnswered: {
+      /** Declined */
+      declined: number[];
+      /** Named */
+      named: number[];
+    };
+    /**
      * TagAction
      * @enum {string}
      */
@@ -1724,6 +1791,13 @@ export interface components {
       /** Quality Threshold */
       quality_threshold: number;
       weights: components["schemas"]["Weights"];
+    };
+    /** UndoSuggestion */
+    UndoSuggestion: {
+      /** Declined */
+      declined?: number[];
+      /** Named */
+      named?: number[];
     };
     /** Unnamed */
     Unnamed: {
@@ -3119,6 +3193,99 @@ export interface operations {
         };
       };
       /** @description No such person */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  answer_suggestion_api_people__person_id__suggestions__cluster_id__answer_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        person_id: number;
+        cluster_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["AnswerSuggestion"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SuggestionAnswered"];
+        };
+      };
+      /** @description No such person or card */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description A face picked isn't on the card to label */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  undo_suggestion_api_people__person_id__suggestions__cluster_id__undo_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        person_id: number;
+        cluster_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["UndoSuggestion"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SuggestionAnswered"];
+        };
+      };
+      /** @description No such person or card */
       404: {
         headers: {
           [name: string]: unknown;
