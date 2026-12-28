@@ -18,9 +18,11 @@ its similarity to the nearest of their faces.
 - Below, it has neither.
 
 A face answered no for a person in the confirmation queue is never given that
-person, nor marked with them again. Candidates are worked out again on every run.
-Faces with a person, however they got it (by hand, from a file, by recognition
-before), are never changed. Similarities
+person, nor marked with them again. A person with "Don't recognise" on
+(`recognition_off_at`) is left out: their faces don't vote, so no face is given
+them or marked with them, and their old candidates are cleared. Candidates are
+worked out again on every run. Faces with a person, however they got it (by hand,
+from a file, by recognition before), are never changed. Similarities
 are computed a block of faces at a time, so memory stays at `BLOCK_ROWS` by the
 labelled faces.
 """
@@ -35,7 +37,13 @@ import sqlalchemy as sa
 from numpy.typing import NDArray
 from sqlalchemy.orm import Session, sessionmaker
 
-from photo_triage.db.models import ConfirmAnswer, Face, FaceAssignment, FaceConfirmation
+from photo_triage.db.models import (
+    ConfirmAnswer,
+    Face,
+    FaceAssignment,
+    FaceConfirmation,
+    Person,
+)
 from photo_triage.pipeline.embed import from_blob
 from photo_triage.pipeline.people_writes import queue_people_writes
 from photo_triage.worker.queue import JobQueue
@@ -104,9 +112,11 @@ def recognize(
     """Assign the unassigned faces like enough to someone, and mark the borderline
     ones' candidates. Returns what it did."""
     with sessions() as session:
+        off = sa.select(Person.id).where(Person.recognition_off_at.is_not(None))
         labelled_rows = session.execute(
             sa.select(Face.person_id, Face.embedding).where(
                 Face.person_id.is_not(None),
+                Face.person_id.not_in(off),
                 Face.embedding.is_not(None),
                 Face.rejected_at.is_(None),
                 sa.or_(

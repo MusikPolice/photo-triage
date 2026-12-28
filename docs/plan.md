@@ -353,7 +353,9 @@ duplicate_members
 
 people                             -- ignored: "ignore this person", a stranger with
   id, name, ignored,               --   no name, kept out of labelling and files (§6.9)
-  created_at, actor
+  created_at, actor,               -- recognition_off_*: "Don't recognise", for a pet:
+  recognition_off_at,              --   recognition gives them no faces and their
+  recognition_off_by               --   faces don't vote (§6.9)
 
 face_clusters                      -- actor: who merged or split it; clustering then
   id, person_id, created_at, actor --   leaves it as it is

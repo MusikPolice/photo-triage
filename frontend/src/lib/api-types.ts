@@ -684,6 +684,30 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/people/{person_id}/recognition": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Set Recognition
+     * @description Turn "Don't recognise" off (`recognise`) or on for the person (#234). With it on,
+     *     recognition gives no face to them and their faces don't vote, so the queue never
+     *     asks about them, and they're never suggested. Turning it on also takes them off
+     *     the faces recognition gave them, its guesses (a pet's are mostly junk), and
+     *     clears the faces marked as maybe them; the faces named by hand keep them.
+     */
+    post: operations["set_recognition_api_people__person_id__recognition_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/people/{person_id}/rename": {
     parameters: {
       query?: never;
@@ -719,7 +743,7 @@ export interface paths {
      *     cosine similarity to the nearest of theirs and the card by the
      *     `SUGGESTION_QUANTILE` of its faces'. A card whose faces aren't alike enough to
      *     each other (`face_clusters.COHESION`) isn't asked about. Faces answered no for
-     *     them don't count.
+     *     them don't count. Nobody is suggested for a person with "Don't recognise" on.
      */
     get: operations["suggestions_api_people__person_id__suggestions_get"];
     put?: never;
@@ -1490,6 +1514,11 @@ export interface components {
       id: number;
       /** Name */
       name: string;
+      /**
+       * Recognised
+       * @default true
+       */
+      recognised: boolean;
     };
     /**
      * QualityAction
@@ -1639,6 +1668,11 @@ export interface components {
     SelectedFaces: {
       /** Face Ids */
       face_ids: number[];
+    };
+    /** SetRecognition */
+    SetRecognition: {
+      /** Recognise */
+      recognise: boolean;
     };
     /** Skipped */
     Skipped: {
@@ -3113,6 +3147,48 @@ export interface operations {
         };
         content: {
           "application/json": number[];
+        };
+      };
+      /** @description No such person */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  set_recognition_api_people__person_id__recognition_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        person_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["SetRecognition"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PersonSummary"];
         };
       };
       /** @description No such person */
