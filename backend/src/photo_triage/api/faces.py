@@ -65,6 +65,7 @@ from photo_triage.db.models import (
     Person,
 )
 from photo_triage.pipeline import face_crops
+from photo_triage.pipeline.background_faces import BACKGROUND_STEPS
 from photo_triage.pipeline.embed import from_blob
 from photo_triage.pipeline.face_clusters import COHESION, cohesion
 from photo_triage.pipeline.frames import frame_path
@@ -101,7 +102,9 @@ class ClusterCard(BaseModel):
 class ClusterPage(BaseModel):
     clusters: list[ClusterCard]
     total: int
-    """Cards there are in all."""
+    """Cards there are in all, those listed by `background` counted."""
+    hidden: int = 0
+    """Cards of background faces left out (#238): 0 when they're shown."""
 
 
 class PersonSummary(BaseModel):
@@ -199,14 +202,36 @@ class Unnamed(BaseModel):
 
 
 def _sizes() -> sa.Subquery:
-    """Each card's cluster id and its faces still to label."""
+    """Each card's cluster id, its faces still to label, and how large its largest
+    face is in its picture, as a share of the picture's shorter side (`largest`,
+    null if no picture's size is known)."""
+    short = sa.func.min(Item.width, Item.height)
+    share = sa.case(
+        (short > 0, sa.func.min(Face.bbox_w * Item.width, Face.bbox_h * Item.height) / short),
+        else_=None,
+    )
     return (
-        sa.select(Face.cluster_id.label("id"), sa.func.count().label("size"))
+        sa.select(
+            Face.cluster_id.label("id"),
+            sa.func.count().label("size"),
+            sa.func.max(share).label("largest"),
+        )
         .join(FaceCluster, FaceCluster.id == Face.cluster_id)
+        .join(Item, Item.id == Face.item_id)
         .where(FaceCluster.person_id.is_(None), *_TO_LABEL)
         .group_by(Face.cluster_id)
         .subquery()
     )
+
+
+def _in_view(sizes: sa.Subquery) -> sa.ColumnElement[bool]:
+    """A card that isn't of background faces: its largest face is big enough for how
+    many faces it holds (`background_faces.needed_share`), or its size is unknown."""
+    needed = sa.case(
+        *((sizes.c.size >= fewest, share) for fewest, share in BACKGROUND_STEPS[:-1]),
+        else_=BACKGROUND_STEPS[-1][1],
+    )
+    return sa.or_(sizes.c.largest.is_(None), sizes.c.largest >= needed)
 
 
 def _face_ids(session: Session, cluster_ids: list[int], per_cluster: int) -> dict[int, list[int]]:
@@ -242,20 +267,29 @@ def clusters(
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     faces: Annotated[int, Query(ge=0, le=100)] = CARD_FACES,
+    background: bool = False,
 ) -> ClusterPage:
-    """The cards: clusters with no person, largest first, then oldest first."""
+    """The cards: clusters with no person, largest first, then oldest first. Cards of
+    background faces (`photo_triage.pipeline.background_faces`) are left out and
+    counted in `hidden`, unless `background` asks for them too."""
     sizes = _sizes()
-    total = session.scalar(sa.select(sa.func.count()).select_from(sizes)) or 0
+    shown = _in_view(sizes)
+    everything = session.scalar(sa.select(sa.func.count()).select_from(sizes)) or 0
+    listed = sa.select(sizes.c.id, sizes.c.size)
+    if background:
+        total, hidden = everything, 0
+    else:
+        listed = listed.where(shown)
+        total = session.scalar(sa.select(sa.func.count()).select_from(sizes).where(shown)) or 0
+        hidden = everything - total
     rows = session.execute(
-        sa.select(sizes.c.id, sizes.c.size)
-        .order_by(sizes.c.size.desc(), sizes.c.id)
-        .offset(offset)
-        .limit(limit)
+        listed.order_by(sizes.c.size.desc(), sizes.c.id).offset(offset).limit(limit)
     ).all()
     ids = _face_ids(session, [row.id for row in rows], faces) if rows and faces else {}
     return ClusterPage(
         clusters=[ClusterCard(id=r.id, size=r.size, face_ids=ids.get(r.id, [])) for r in rows],
         total=total,
+        hidden=hidden,
     )
 
 

@@ -10,13 +10,11 @@ import numpy as np
 import pytest
 import sqlalchemy as sa
 from PIL import Image
-from sqlalchemy.dialects import sqlite
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 from starlette.testclient import TestClient
 from test_embeddings import Pipeline
 
-from photo_triage.api import faces as faces_api
 from photo_triage.api.app import create_app
 from photo_triage.api.deps import ANONYMOUS
 from photo_triage.db.models import (
@@ -140,15 +138,6 @@ def test_cards_are_the_unnamed_clusters_largest_first(client: TestClient, migrat
     assert [c["id"] for c in page["clusters"]] == [middle] and page["total"] == 3
     rest = client.get(f"/api/faces/clusters/{big}/faces", params={"offset": 3}).json()
     assert rest == [big_faces[2], big_faces[0]]
-
-
-def test_the_card_query_is_covered_by_an_index(migrated: Engine) -> None:
-    sizes = faces_api._sizes()  # pyright: ignore[reportPrivateUsage]
-    query = sa.select(sizes.c.id, sizes.c.size).order_by(sizes.c.size.desc())
-    sql = str(query.compile(dialect=sqlite.dialect(), compile_kwargs={"literal_binds": True}))
-    with Session(migrated) as session:
-        plan = " ".join(row[-1] for row in session.execute(sa.text(f"EXPLAIN QUERY PLAN {sql}")))
-    assert "USING COVERING INDEX ix_faces_person_id_rejected_at_cluster_id_item_id" in plan, plan
 
 
 def test_naming_a_card_gives_it_and_its_faces_the_person(

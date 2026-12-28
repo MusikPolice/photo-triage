@@ -50,6 +50,9 @@
   /** Faces waiting in the confirmation queue. */
   let confirming = $state(0);
   let total = $state(0);
+  /** Cards of background faces left out (#238), and whether they're shown. */
+  let hidden = $state(0);
+  let showingBackground = $state(false);
   let people = $state.raw<PersonSummary[]>([]);
   let loaded = $state(false);
   let loadingMore = $state(false);
@@ -120,12 +123,13 @@
     failure = null;
     try {
       const [page, named] = await Promise.all([
-        getClusters(more ? cards.length : 0),
+        getClusters(more ? cards.length : 0, undefined, undefined, showingBackground),
         more ? Promise.resolve(people) : getPeople(),
       ]);
       const known = new Set(more ? cards.map((card) => card.id) : []);
       cards = [...(more ? cards : []), ...page.clusters.filter((card) => !known.has(card.id))];
       total = page.total;
+      hidden = page.hidden;
       people = named;
       if (!more) confirming = await getConfirmCount().catch(() => 0);
     } catch (error) {
@@ -246,6 +250,22 @@
     <h1>People</h1>
     {#if loaded && failure === null}
       <span class="muted">{total} {total === 1 ? "group" : "groups"} of faces to name</span>
+      {#if hidden > 0 || showingBackground}
+        <span class="background muted">
+          {#if !showingBackground}
+            {hidden}
+            {hidden === 1 ? "group" : "groups"} of background faces hidden ·
+          {/if}
+          <button
+            type="button"
+            class="link"
+            onclick={() => {
+              showingBackground = !showingBackground;
+              void load(false);
+            }}>{showingBackground ? "Hide background faces" : "Show background faces"}</button
+          >
+        </span>
+      {/if}
     {/if}
   </div>
 
@@ -469,6 +489,10 @@
     align-items: baseline;
     gap: 0.5rem 1rem;
     margin-bottom: 1rem;
+  }
+
+  .background {
+    font-size: 0.875rem;
   }
 
   h1 {

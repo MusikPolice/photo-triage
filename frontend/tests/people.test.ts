@@ -8,6 +8,7 @@ import {
   editDistance,
   existingPerson,
   faceCount,
+  getClusters,
   answerSuggestion,
   getSuggestions,
   suggestionKey,
@@ -217,6 +218,16 @@ describe("the suggestions after naming", () => {
     });
     expect(undone?.[0]).toBe("/api/people/4/suggestions/7/undo");
     expect(JSON.parse(undone?.[1]?.body as string)).toEqual(done);
+  });
+
+  it("asks for the cards, and for background faces too when asked", async () => {
+    const page = { clusters: [], total: 0, hidden: 3 };
+    const fetchFn = vi.fn<typeof fetch>(() => Promise.resolve(Response.json(page)));
+    expect(await getClusters(0, 30, fetchFn)).toEqual(page);
+    await getClusters(30, 30, fetchFn, true);
+    const [plain, all] = fetchFn.mock.calls;
+    expect(plain?.[0]).toBe("/api/faces/clusters?offset=0&limit=30&faces=12");
+    expect(all?.[0]).toBe("/api/faces/clusters?offset=30&limit=30&faces=12&background=true");
   });
 
   it("turns Don't recognise on and off for a person", async () => {

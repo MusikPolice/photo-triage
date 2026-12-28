@@ -29,8 +29,10 @@ export function getClusters(
   offset = 0,
   limit: number = CARD_PAGE_SIZE,
   fetchFn: typeof fetch = fetch,
+  background = false,
 ): Promise<ClusterPage> {
-  const query = `offset=${String(offset)}&limit=${String(limit)}&faces=${String(CARD_FACES)}`;
+  let query = `offset=${String(offset)}&limit=${String(limit)}&faces=${String(CARD_FACES)}`;
+  if (background) query += "&background=true";
   return getJson<ClusterPage>(`/faces/clusters?${query}`, fetchFn);
 }
 
