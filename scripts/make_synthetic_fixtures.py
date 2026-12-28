@@ -51,8 +51,8 @@ FACE_SOURCES_DIR = Path(
     os.environ.get("FACE_SOURCES_DIR", Path.home() / ".cache" / "photo-triage" / "fixture-sources")
 )
 # The face photos' long edge: large enough that every face to be kept is well over
-# FACE_MIN_SIZE (40 px), small enough to keep the set under a megabyte.
-FACE_PHOTO_EDGE = 512
+# FACE_MIN_SIZE (80 px), small enough to keep the set near a megabyte.
+FACE_PHOTO_EDGE = 768
 
 
 # --- Tools ------------------------------------------------------------------------
@@ -401,7 +401,7 @@ FACE_GROUPS = {
     ),
     "faces/background-face.jpg": (
         "KSC-2009-5110",
-        "A man in front, and one behind him about 31 px tall: under FACE_MIN_SIZE (40)",
+        "A man in front, and one behind him about 46 px tall: under FACE_MIN_SIZE (80)",
         "2009-09-11",
     ),
 }
@@ -601,12 +601,12 @@ def fixtures() -> list[Fixture]:
         Fixture("faces/SOURCES.md", text(face_sources_md())),
         Fixture(
             "faces/wilmore-williams-2024.jpg",
-            face_photo("iss071e183650", None, edge=640),
+            face_photo("iss071e183650", None, edge=960),
             taken("2024:06:13 12:00:00"),
         ),
         Fixture(
             "faces/background-face.jpg",
-            face_photo("KSC-2009-5110", (0, 150, 500, 1000), edge=638),
+            face_photo("KSC-2009-5110", (0, 150, 500, 1000), edge=957),
             taken("2009:09:11 12:00:01"),
         ),
     ]

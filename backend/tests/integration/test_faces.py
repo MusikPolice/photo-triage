@@ -238,7 +238,7 @@ def test_without_the_models_each_job_fails_saying_where_they_should_be(
 
 
 def test_the_version_names_the_models_and_settings(settings: Settings) -> None:
-    assert item_stages(settings)[Stage.FACES].version == "1+buffalo_l, 40px, score 0.5"
+    assert item_stages(settings)[Stage.FACES].version == "1+buffalo_l, 80px, score 0.6"
     fake = settings.model_copy(
         update={"worker_fake_clip": True, "face_min_size": 60, "face_detection_threshold": 0.65}
     )

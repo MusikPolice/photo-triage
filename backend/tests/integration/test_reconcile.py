@@ -319,7 +319,7 @@ def test_the_registered_item_stages(settings: Settings) -> None:
         Stage.FACES: ItemStage(
             code_version=1,
             upstream=(Stage.SCAN, Stage.METADATA_READ, Stage.FRAMES, Stage.CLIP),
-            settings_fingerprint="buffalo_l, 40px, score 0.5",
+            settings_fingerprint="buffalo_l, 80px, score 0.6",
         ),
     }
 

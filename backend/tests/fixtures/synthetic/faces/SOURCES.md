@@ -24,6 +24,6 @@ only as test fixtures. Credit: NASA.
 | `wilmore-2024.jpg` | Butch Wilmore | KSC-20240404-PH-NAS01_0001 | 2024-04-04 |
 | `wilmore-2009-profile.jpg` | Butch Wilmore, in profile | KSC-2009-5110 | 2009-09-11 |
 | `wilmore-williams-2024.jpg` | Butch Wilmore (top) and Suni Williams | iss071e183650 | 2024-06-13 |
-| `background-face.jpg` | A man in front, and one behind him about 31 px tall: under FACE_MIN_SIZE (40) | KSC-2009-5110 | 2009-09-11 |
+| `background-face.jpg` | A man in front, and one behind him about 46 px tall: under FACE_MIN_SIZE (80) | KSC-2009-5110 | 2009-09-11 |
 
 Source URLs are `https://images-assets.nasa.gov/image/ID/ID~large.jpg`.
