@@ -128,7 +128,9 @@ export interface paths {
     };
     /**
      * Clusters
-     * @description The cards: clusters with no person, largest first, then oldest first.
+     * @description The cards: clusters with no person, largest first, then oldest first. Cards of
+     *     background faces (`photo_triage.pipeline.background_faces`) are left out and
+     *     counted in `hidden`, unless `background` asks for them too.
      */
     get: operations["clusters_api_faces_clusters_get"];
     put?: never;
@@ -1201,6 +1203,11 @@ export interface components {
     ClusterPage: {
       /** Clusters */
       clusters: components["schemas"]["ClusterCard"][];
+      /**
+       * Hidden
+       * @default 0
+       */
+      hidden: number;
       /** Total */
       total: number;
     };
@@ -2114,6 +2121,7 @@ export interface operations {
         offset?: number;
         limit?: number;
         faces?: number;
+        background?: boolean;
       };
       header?: never;
       path?: never;

@@ -25,6 +25,13 @@ nothing, and writes nothing to the dry run or the library: remove old runs by ha
                         in 0.05 bands of similarity, each file named with the person
                         it'd go to: drag the ones that aren't them into `wrong`
 
+    background/<size>   cards the People page hides as background faces (#238), by
+                        how many faces each holds ("1" or "3-4": bigger cards are
+                        never hidden), each its largest face, named with its share
+                        of the picture's shorter side: drag the ones of someone
+                        you'd want to name into `wrong`. The app's own cards, not
+                        clustered afresh, and only `--only background` writes it.
+
 Clusters and recognition use only faces passing --min-score and --min-size, so
 judge `score` and `size` first, then run `--only clusters recognition` with the
 values chosen. Each file is `NNN_<value>_<face id>.jpg` (and the person's name for
@@ -53,6 +60,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from photo_triage.pipeline import face_clusters, face_crops
+from photo_triage.pipeline.background_faces import needed_share
 from photo_triage.pipeline.embed import from_blob
 from photo_triage.pipeline.frames import frame_path
 from photo_triage.pipeline.recognize import NEIGHBOURS, best_matches
@@ -269,12 +277,51 @@ def write(
                         f"{n:03d}_{similarity[row]:.2f}_{name}_{faces.ids[row]}.jpg",
                     )
                 print(f"recognition {label(low, high, '.2f'):<10} {len(rows):>7,} faces")
+    if "background" in only:
+        background(connect(), faces, writer, out, rng)
     if writer.missing:
         print(
             f"{writer.missing} crops couldn't be cut"
             " (gone, unreadable, or a video face on no frame)"
         )
     print(f"\nWritten to {out}. Drag the wrong ones into a `wrong` folder beside them.")
+
+
+def background(
+    db: sqlite3.Connection,
+    faces: Faces,
+    writer: Writer,
+    out: Path,
+    rng: np.random.Generator,
+) -> None:
+    """A sample of the cards the People page hides, each its largest face."""
+    rows = db.execute(
+        "SELECT f.cluster_id, f.id,"
+        " min(f.bbox_w * i.width, f.bbox_h * i.height) * 1.0 / min(i.width, i.height)"
+        " FROM faces f JOIN items i ON i.id = f.item_id"
+        " JOIN face_clusters c ON c.id = f.cluster_id"
+        " WHERE c.person_id IS NULL AND f.person_id IS NULL AND f.rejected_at IS NULL"
+        " AND i.status = 'active' AND i.width > 0 AND i.height > 0"
+    ).fetchall()
+    cards: defaultdict[int, list[tuple[float, int]]] = defaultdict(list)
+    for cluster_id, face_id, share in rows:
+        cards[cluster_id].append((share, face_id))
+    row_of = {int(face_id): n for n, face_id in enumerate(faces.ids.tolist())}
+    by_size: defaultdict[str, list[tuple[float, int, int]]] = defaultdict(list)
+    for found in cards.values():
+        share, face_id = max(found)
+        if share < needed_share(len(found)) and face_id in row_of:
+            key = "1" if len(found) == 1 else "2" if len(found) == 2 else "3-4"
+            by_size[key].append((share, len(found), row_of[face_id]))
+    print(f"background: {sum(map(len, by_size.values())):,} of {len(cards):,} cards hidden")
+    for key, hidden in sorted(by_size.items()):
+        chosen = sample(rng, np.arange(len(hidden)), MATCHES_SHOWN).tolist()
+        for n, index in enumerate(sorted(chosen, key=lambda i: -hidden[i][0]), 1):
+            share, size, row = hidden[index]
+            writer.crop(
+                row, out / "background" / key, f"{n:03d}_{share:.3f}_{size}_{faces.ids[row]}.jpg"
+            )
+        print(f"background {key:<4} {len(hidden):>7,} cards hidden")
 
 
 def tally(base: Path) -> None:
@@ -372,7 +419,7 @@ def report() -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("dir", nargs="?", type=Path, default=DEFAULT_DIR)
-    parser.add_argument("--only", nargs="+", choices=FOLDERS, default=FOLDERS)
+    parser.add_argument("--only", nargs="+", choices=(*FOLDERS, "background"), default=FOLDERS)
     parser.add_argument(
         "--min-score",
         type=float,
