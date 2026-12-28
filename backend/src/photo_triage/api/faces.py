@@ -34,6 +34,7 @@ who is labelled (naming or ignoring a card, a merge, an un-naming, rejecting a n
 face) queue recognition too (`photo_triage.worker.recognize_schedule.queue_now`).
 """
 
+import datetime as dt
 import logging
 import re
 import unicodedata
@@ -984,20 +985,27 @@ def name_cluster(
     """Name the card: an existing person of that name (ignoring case), or a new one."""
     with session.begin():
         cluster = _card(session, cluster_id)
-        person = session.scalar(
-            sa.select(Person).where(
-                sa.func.lower(Person.name) == body.name.lower(), Person.ignored.is_(False)
-            )
-        )
-        if person is None:
-            person = Person(name=body.name, created_at=clock(), actor=actor)
-            session.add(person)
-            session.flush()
+        person = person_named(session, body.name, actor, clock())
         items = _items_to_label(session, cluster.id)
         faces = _assign(session, cluster, person, actor)
         queue_people_writes(session, JobQueue(clock), items, actor=actor, now=clock())
         recognize_schedule.queue_now(session, JobQueue(clock))
         return Assigned(person_id=person.id, name=person.name, faces=faces)
+
+
+def person_named(session: Session, name: str, actor: str, now: dt.datetime) -> Person:
+    """The person of that name, ignoring case, or a new one, as naming a card finds
+    them."""
+    person = session.scalar(
+        sa.select(Person).where(
+            sa.func.lower(Person.name) == name.lower(), Person.ignored.is_(False)
+        )
+    )
+    if person is None:
+        person = Person(name=name, created_at=now, actor=actor)
+        session.add(person)
+        session.flush()
+    return person
 
 
 @router.post(

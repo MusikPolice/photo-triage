@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   answerFace,
+  answerSomeoneElse,
   getNextFace,
   releaseFace,
   releaseFaceBeacon,
@@ -18,6 +19,7 @@ describe("the confirmation queue's keys", () => {
     expect(key("y")).toBe("yes");
     expect(key("N")).toBe("no");
     expect(key("u")).toBe("undo");
+    expect(key("O")).toBe("other");
     expect(key("x")).toBeNull();
   });
 
@@ -25,6 +27,7 @@ describe("the confirmation queue's keys", () => {
     expect(key("y", { target: { tagName: "INPUT" } })).toBeNull();
     expect(key("y", { ctrlKey: true })).toBeNull();
     expect(key("n", { metaKey: true })).toBeNull();
+    expect(key("o", { target: { tagName: "INPUT" } })).toBeNull();
   });
 });
 
@@ -50,6 +53,19 @@ describe("the queue's requests", () => {
     const undoFetch = ok({ face_id: 3 });
     expect(await undoAnswer(9, undoFetch)).toEqual({ face_id: 3 });
     expect(undoFetch).toHaveBeenCalledWith("/api/faces/confirm/answers/9/undo", expect.anything());
+  });
+
+  it("answers No, it's someone else, with their name", async () => {
+    const answered = { confirmation_id: 9, named: { id: 4, name: "Bea" } };
+    const fetchFn = ok(answered);
+    expect(await answerSomeoneElse(3, "tab-1234", "Bea", fetchFn)).toEqual(answered);
+    const [url, init] = fetchFn.mock.calls[0] ?? [];
+    expect(url).toBe("/api/faces/confirm/3/answer");
+    expect(JSON.parse(init?.body as string)).toEqual({
+      reviewer: "tab-1234",
+      answer: "no",
+      name: "Bea",
+    });
   });
 
   it("lets a face go, and says so if it can't", async () => {

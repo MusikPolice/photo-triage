@@ -21,6 +21,7 @@ from photo_triage.db.models import (
     Job,
     JobStatus,
     MetadataWrite,
+    Person,
 )
 from photo_triage.pipeline.recognize import recognize
 from photo_triage.settings import Settings
@@ -161,6 +162,84 @@ def test_undo_returns_the_face_to_the_queue(
         with Session(migrated) as session:
             writes = session.scalars(sa.select(MetadataWrite).order_by(MetadataWrite.id)).all()
         assert writes[-1].fields["people_dropped"] == ["Ada"]
+
+
+def _no_it_s(client: TestClient, face_id: int, name: str) -> dict:
+    response = client.post(
+        f"/api/faces/confirm/{face_id}/answer",
+        json={"reviewer": ME, "answer": "no", "name": name},
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_no_it_s_someone_else_declines_and_names_them(
+    faces: Faces, migrated: Engine, client: TestClient
+) -> None:
+    ada, [probe, other] = _borderline(faces, migrated, [0.35, 0.33])
+    bea = faces.person("Bea")
+    _next(client, ME)
+
+    body = _no_it_s(client, probe, "  bea ")  # an existing name, ignoring case
+
+    assert body["named"] == {"id": bea, "name": "Bea"}
+    face = faces.get(probe)
+    assert (face.person_id, face.assigned_by, face.actor) == (bea, FaceAssignment.MANUAL, ANONYMOUS)
+    assert face.candidate_person_id is None
+    with Session(migrated) as session:
+        [confirmation] = session.scalars(sa.select(FaceConfirmation)).all()
+        writes = session.scalars(sa.select(MetadataWrite)).all()
+        recognizing = session.scalars(
+            sa.select(Job.status).where(Job.stage == Stage.RECOGNIZE)
+        ).all()
+    assert (confirmation.answer, confirmation.person_id, confirmation.named_person_id) == (
+        ConfirmAnswer.NO,
+        ada,
+        bea,
+    )
+    assert [w.fields["people"] for w in writes] == [["Bea"]]
+    assert recognizing == [JobStatus.PENDING]
+
+    # A new name makes a new person.
+    _next(client, ME)
+    made = _no_it_s(client, other, "Cleo")["named"]
+    assert made["name"] == "Cleo"
+    assert faces.get(other).person_id == made["id"]
+
+
+def test_no_it_s_needs_a_no_and_someone_else(
+    faces: Faces, migrated: Engine, client: TestClient
+) -> None:
+    _, [probe] = _borderline(faces, migrated, [0.35])
+    _next(client, ME)
+    url = f"/api/faces/confirm/{probe}/answer"
+    with_yes = client.post(url, json={"reviewer": ME, "answer": "yes", "name": "Bea"})
+    assert with_yes.status_code == 422
+    asked = client.post(url, json={"reviewer": ME, "answer": "no", "name": "ADA"})
+    assert asked.status_code == 409
+    assert faces.get(probe).person_id is None
+
+
+def test_undoing_no_it_s_takes_both_back(
+    faces: Faces, migrated: Engine, client: TestClient
+) -> None:
+    ada, [probe] = _borderline(faces, migrated, [0.35])
+    _next(client, ME)
+    body = _no_it_s(client, probe, "Cleo")
+
+    response = client.post(f"/api/faces/confirm/answers/{body['confirmation_id']}/undo")
+
+    assert response.status_code == 200, response.text
+    face = faces.get(probe)
+    assert (face.person_id, face.assigned_by, face.candidate_person_id) == (None, None, ada)
+    with Session(migrated) as session:
+        [confirmation] = session.scalars(sa.select(FaceConfirmation)).all()
+        assert confirmation.undone_at is not None
+        writes = session.scalars(sa.select(MetadataWrite).order_by(MetadataWrite.id)).all()
+        # Cleo, made by the answer, has no faces left and is gone.
+        assert session.get(Person, body["named"]["id"]) is None
+    assert writes[-1].fields["people_dropped"] == ["Cleo"]
+    assert _next(client, ME)["item"]["face_id"] == probe
 
 
 def test_a_face_not_waiting_is_404(faces: Faces, migrated: Engine, client: TestClient) -> None:

@@ -8,6 +8,7 @@ type Schemas = components["schemas"];
 export type ConfirmNext = Schemas["ConfirmNext"];
 export type ConfirmItem = Schemas["ConfirmItem"];
 export type ConfirmAnswer = Schemas["ConfirmAnswer"];
+export type ConfirmAnswered = Schemas["ConfirmAnswered"];
 
 export function getConfirmCount(fetchFn: typeof fetch = fetch): Promise<number> {
   return getJson<{ count: number }>("/faces/confirm/count", fetchFn).then((body) => body.count);
@@ -35,6 +36,22 @@ export async function answerFace(
     { reviewer, answer },
   );
   return body.confirmation_id;
+}
+
+/** "No, it's…" (#233): not the person asked about, but `name`, who's given the
+ * face (existing, ignoring case, or new). Resolves to the answer's id, for Undo,
+ * and who the face went to. */
+export function answerSomeoneElse(
+  faceId: number,
+  reviewer: string,
+  name: string,
+  fetchFn: typeof fetch = fetch,
+): Promise<ConfirmAnswered> {
+  return postJson<ConfirmAnswered>(`/faces/confirm/${String(faceId)}/answer`, fetchFn, {
+    reviewer,
+    answer: "no",
+    name,
+  });
 }
 
 /** Take back an answer: its face waits to be confirmed again. */
@@ -73,8 +90,8 @@ export function releaseFaceBeacon(
   beacon(`/api/faces/confirm/${String(faceId)}/release`, body);
 }
 
-/** The key that answers on a desktop, or null: y, n, and u for Undo. Ignored while
- * typing or with a modifier. */
+/** The key that answers on a desktop, or null: y, n, o for "No, it's…", and u for
+ * Undo. Ignored while typing or with a modifier. */
 export interface KeyEvent {
   key: string;
   metaKey: boolean;
@@ -91,13 +108,15 @@ export function isShortcut(event: KeyEvent): boolean {
   return tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT";
 }
 
-export function shortcut(event: KeyEvent): "yes" | "no" | "undo" | null {
+export function shortcut(event: KeyEvent): "yes" | "no" | "other" | "undo" | null {
   if (!isShortcut(event)) return null;
   switch (event.key.toLowerCase()) {
     case "y":
       return "yes";
     case "n":
       return "no";
+    case "o":
+      return "other";
     case "u":
       return "undo";
     default:
