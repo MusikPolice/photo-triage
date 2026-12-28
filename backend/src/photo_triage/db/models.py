@@ -210,6 +210,12 @@ class Person(Base):
     ignored: Mapped[bool] = mapped_column(default=False, server_default=sa.false())
     created_at: Mapped[dt.datetime] = mapped_column(UTCDateTime)
     actor: Mapped[str] = mapped_column(sa.String(255))
+    recognition_off_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime)
+    """When someone turned "Don't recognise" on, or null: recognition never gives
+    anyone's face to them, their faces don't vote, and they're never suggested or
+    asked about. For a pet, whose faces the human face model can't tell apart from
+    junk (#234). Their named faces keep them."""
+    recognition_off_by: Mapped[str | None] = mapped_column(sa.String(255))
 
 
 class FaceCluster(Base):

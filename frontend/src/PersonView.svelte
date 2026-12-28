@@ -2,7 +2,9 @@
   /* One person's faces (#219): rename them (a name someone else has merges the two,
    * and a near miss of one is offered as "Did you mean"), un-name all of them, or
    * select faces and say they're not this person. Un-named faces go back to the
-   * People page as one card to name. */
+   * People page as one card to name. "Don't recognise" (#234) keeps recognition
+   * from giving anyone's face to them, for a pet the face model can't tell from
+   * junk. */
   import {
     cropUrl,
     existingPerson,
@@ -13,6 +15,7 @@
     nearestName,
     personHref,
     renamePerson,
+    setRecognition,
     unnameFaces,
     unnamePerson,
     type PersonSummary,
@@ -87,6 +90,26 @@
       }
     } catch (error) {
       message = `Couldn't rename: ${describe(error)}`;
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function toggleRecognition(recognise: boolean): Promise<void> {
+    if (person === null) return;
+    busy = true;
+    message = null;
+    try {
+      const before = person.face_count;
+      person = await setRecognition(person.id, recognise);
+      if (person.face_count !== before) faces = await getPersonFaces(person.id);
+      const taken = before - person.face_count;
+      message = recognise
+        ? `Recognition will look for ${person.name} again.`
+        : `Recognition won't look for ${person.name}` +
+          (taken > 0 ? `, and took them off ${faceCount(taken)} it had given them.` : ".");
+    } catch (error) {
+      message = `Couldn't change that: ${describe(error)}`;
     } finally {
       busy = false;
     }
@@ -172,6 +195,25 @@
       </p>
     {/if}
   </form>
+
+  <div class="recognition">
+    <label>
+      <input
+        type="checkbox"
+        checked={!person.recognised}
+        disabled={busy}
+        onchange={(event) => {
+          void toggleRecognition(!event.currentTarget.checked);
+        }}
+      />
+      Don't recognise {person.name}
+    </label>
+    <p class="hint">
+      Recognition won't give anyone's faces to {person.name}, or ask about them. For a pet: the face
+      model is made for people, so a pet draws in faces that aren't them. The faces named by hand
+      keep the name.
+    </p>
+  </div>
 
   <div class="toolbar">
     {#if selected.size > 0}
@@ -296,6 +338,22 @@
     margin: 0.375rem 0 0;
     color: var(--muted);
     font-size: 0.875rem;
+  }
+
+  .recognition {
+    margin-bottom: 1.25rem;
+    font-size: 0.875rem;
+  }
+
+  .recognition label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    cursor: pointer;
+  }
+
+  .recognition .hint {
+    max-width: 36rem;
   }
 
   .toolbar {

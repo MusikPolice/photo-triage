@@ -107,6 +107,12 @@ class PersonSummary(BaseModel):
     id: int
     name: str
     face_count: int
+    recognised: bool = True
+    """False with "Don't recognise" on (#234)."""
+
+
+class SetRecognition(BaseModel):
+    recognise: bool
 
 
 class PersonRef(BaseModel):
@@ -362,7 +368,76 @@ def person(session: DbSession, person_id: int) -> PersonSummary:
         .where(Face.person_id == person_id, Face.rejected_at.is_(None))
     )
     assert found.name is not None
-    return PersonSummary(id=found.id, name=found.name, face_count=count or 0)
+    return PersonSummary(
+        id=found.id,
+        name=found.name,
+        face_count=count or 0,
+        recognised=found.recognition_off_at is None,
+    )
+
+
+@router.post("/people/{person_id}/recognition", responses={404: {"description": "No such person"}})
+def set_recognition(
+    session: DbSession, person_id: int, body: SetRecognition, actor: Actor, clock: AppClock
+) -> PersonSummary:
+    """Turn "Don't recognise" off (`recognise`) or on for the person (#234). With it on,
+    recognition gives no face to them and their faces don't vote, so the queue never
+    asks about them, and they're never suggested. Turning it on also takes them off
+    the faces recognition gave them, its guesses (a pet's are mostly junk), and
+    clears the faces marked as maybe them; the faces named by hand keep them."""
+    with session.begin():
+        found = _named(session, person_id)
+        assert found.name is not None
+        if body.recognise:
+            if found.recognition_off_at is not None:
+                found.recognition_off_at = found.recognition_off_by = None
+                logger.info("%s turned recognition back on for %s", actor, found.name)
+        elif found.recognition_off_at is None:
+            found.recognition_off_at, found.recognition_off_by = clock(), actor
+            guessed = list(
+                session.scalars(
+                    sa.select(Face).where(
+                        Face.person_id == person_id,
+                        Face.assigned_by == FaceAssignment.RECOGNITION,
+                    )
+                )
+            )
+            for face in guessed:
+                face.person_id = face.assigned_by = face.actor = None
+            session.execute(
+                sa.update(Face)
+                .where(Face.candidate_person_id == person_id)
+                .values(candidate_person_id=None, candidate_similarity=None)
+            )
+            session.flush()
+            dropped = {f.item_id: {found.name} for f in guessed}
+            if dropped:
+                queue_people_writes(
+                    session,
+                    JobQueue(clock),
+                    sorted(dropped),
+                    dropped=dropped,
+                    actor=actor,
+                    now=clock(),
+                )
+            logger.info(
+                "%s turned recognition off for %s, taking them off %d faces it gave them",
+                actor,
+                found.name,
+                len(guessed),
+            )
+        recognize_schedule.queue_now(session, JobQueue(clock))
+        count = session.scalar(
+            sa.select(sa.func.count())
+            .select_from(Face)
+            .where(Face.person_id == person_id, Face.rejected_at.is_(None))
+        )
+        return PersonSummary(
+            id=found.id,
+            name=found.name,
+            face_count=count or 0,
+            recognised=found.recognition_off_at is None,
+        )
 
 
 @router.get("/people/{person_id}/faces", responses={404: {"description": "No such person"}})
@@ -490,8 +565,9 @@ def suggestions(
     cosine similarity to the nearest of theirs and the card by the
     `SUGGESTION_QUANTILE` of its faces'. A card whose faces aren't alike enough to
     each other (`face_clusters.COHESION`) isn't asked about. Faces answered no for
-    them don't count."""
-    _named(session, person_id)
+    them don't count. Nobody is suggested for a person with "Don't recognise" on."""
+    if _named(session, person_id).recognition_off_at is not None:
+        return []
     theirs = [
         from_blob(blob)
         for blob in session.scalars(

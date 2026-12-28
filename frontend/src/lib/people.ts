@@ -144,6 +144,18 @@ export function renamePerson(
   return postJson<Renamed>(`/people/${String(personId)}/rename`, fetchFn, { name });
 }
 
+/** Turn "Don't recognise" off (`recognise`) or on for the person (#234). Turning it
+ * on takes them off the faces recognition gave them. */
+export function setRecognition(
+  personId: number,
+  recognise: boolean,
+  fetchFn: typeof fetch = fetch,
+): Promise<PersonSummary> {
+  return postJson<PersonSummary>(`/people/${String(personId)}/recognition`, fetchFn, {
+    recognise,
+  });
+}
+
 /** Un-name all of the person's faces, back to one card to name. */
 export function unnamePerson(personId: number, fetchFn: typeof fetch = fetch): Promise<Unnamed> {
   return postJson<Unnamed>(`/people/${String(personId)}/unname`, fetchFn);

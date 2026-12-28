@@ -179,3 +179,30 @@ test("a near miss of a name is offered as Did you mean", async ({ page }, info) 
   await expect(field).toHaveValue(person);
   await expect(card.getByText(`Adds them to ${person} (1 face).`)).toBeVisible();
 });
+
+test("Don't recognise is turned on in a person's view, and stays on", async ({ page }, info) => {
+  // #234: for a pet, whose faces recognition shouldn't look for.
+  const person = `Pet ${info.project.name}`;
+  await openPeople(page);
+  const card = groups(page, 1).first();
+  await card.getByRole("combobox").fill(person);
+  await card.getByRole("button", { name: "Name", exact: true }).click();
+  await page
+    .getByRole("region", { name: "Named" })
+    .getByRole("link", { name: new RegExp(person) })
+    .click();
+  const toggle = page.getByRole("checkbox", { name: `Don't recognise ${person}` });
+  await expect(toggle).not.toBeChecked();
+
+  await toggle.check();
+  await expect(
+    page.getByRole("status").filter({ hasText: `Recognition won't look for ${person}` }),
+  ).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("checkbox", { name: `Don't recognise ${person}` })).toBeChecked();
+
+  await page.getByRole("checkbox", { name: `Don't recognise ${person}` }).uncheck();
+  await expect(
+    page.getByRole("status").filter({ hasText: `Recognition will look for ${person} again.` }),
+  ).toBeVisible();
+});

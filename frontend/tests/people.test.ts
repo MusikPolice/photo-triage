@@ -16,6 +16,7 @@ import {
   personFromSearch,
   personHref,
   selectedOn,
+  setRecognition,
   suggestions,
   toggledFace,
   withoutCard,
@@ -25,11 +26,11 @@ import {
 } from "../src/lib/people";
 
 const PEOPLE: PersonSummary[] = [
-  { id: 1, name: "Sam Rivera", face_count: 40 },
-  { id: 2, name: "Alex Example", face_count: 3 },
-  { id: 3, name: "Rosa Sámano", face_count: 12 },
-  { id: 4, name: "Samira", face_count: 7 },
-  { id: 5, name: "Jean-Luc Sam", face_count: 1 },
+  { id: 1, name: "Sam Rivera", face_count: 40, recognised: true },
+  { id: 2, name: "Alex Example", face_count: 3, recognised: true },
+  { id: 3, name: "Rosa Sámano", face_count: 12, recognised: true },
+  { id: 4, name: "Samira", face_count: 7, recognised: true },
+  { id: 5, name: "Jean-Luc Sam", face_count: 1, recognised: true },
 ];
 
 function names(found: PersonSummary[]): string[] {
@@ -147,10 +148,10 @@ describe("wording", () => {
 
 describe("the name snap", () => {
   const people: PersonSummary[] = [
-    { id: 1, name: "Tony Stark", face_count: 40 },
-    { id: 2, name: "Joan", face_count: 2 },
-    { id: 3, name: "Jon", face_count: 9 },
-    { id: 4, name: "Zoë Ng", face_count: 1 },
+    { id: 1, name: "Tony Stark", face_count: 40, recognised: true },
+    { id: 2, name: "Joan", face_count: 2, recognised: true },
+    { id: 3, name: "Jon", face_count: 9, recognised: true },
+    { id: 4, name: "Zoë Ng", face_count: 1, recognised: true },
   ];
 
   it("offers the existing name within two letters", () => {
@@ -216,6 +217,15 @@ describe("the suggestions after naming", () => {
     });
     expect(undone?.[0]).toBe("/api/people/4/suggestions/7/undo");
     expect(JSON.parse(undone?.[1]?.body as string)).toEqual(done);
+  });
+
+  it("turns Don't recognise on and off for a person", async () => {
+    const person = { id: 4, name: "Basil", face_count: 3, recognised: false };
+    const fetchFn = vi.fn<typeof fetch>(() => Promise.resolve(Response.json(person)));
+    expect(await setRecognition(4, false, fetchFn)).toEqual(person);
+    const [call] = fetchFn.mock.calls;
+    expect(call?.[0]).toBe("/api/people/4/recognition");
+    expect(JSON.parse(call?.[1]?.body as string)).toEqual({ recognise: false });
   });
 
   it("answer with y, n, s and u, but not while typing or with a modifier", () => {
