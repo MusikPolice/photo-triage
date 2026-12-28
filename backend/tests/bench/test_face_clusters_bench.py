@@ -79,8 +79,9 @@ def test_clustering_50k_faces(migrated: Engine) -> None:
 
     print(f"\n{result} in {elapsed_s:.1f} s")
     assert result.faces == FACES
-    # Each person a cluster, give or take a few split, and each stranger one of its
-    # own, but for the odd one that by chance is 0.25 alike to someone's face.
-    assert PEOPLE * 0.95 <= result.clusters - result.singletons <= PEOPLE
+    # Each person a cluster, give or take a few split (`leaf` selection splits a
+    # few more since #239), and each stranger one of its own, but for the odd one
+    # that by chance is 0.25 alike to someone's face.
+    assert PEOPLE * 0.95 <= result.clusters - result.singletons <= PEOPLE * 1.1
     assert result.singletons >= STRANGERS * 0.99
     assert elapsed_s < TARGET_S

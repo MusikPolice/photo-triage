@@ -102,6 +102,7 @@ class Worker:
         self._runners = dict(runners)
         self._item_stages = dict(item_stages or {})
         self._versions = {name: stage.version for name, stage in self._item_stages.items()}
+        self._versions[Stage.FACE_CLUSTERS] = cluster_schedule.VERSION
         self._queue = queue or JobQueue(clock)
         self._clock = clock
         self._timer = timer

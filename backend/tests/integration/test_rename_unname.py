@@ -45,8 +45,13 @@ def client(migrated: Engine, settings: Settings) -> TestClient:
 
 
 def _named(engine: Engine, name: str, faces: int, start: int = 0) -> tuple[int, list[int]]:
-    """A person with `faces` faces, one photo each, in a cluster named after them."""
+    """A person with `faces` faces, one photo each, in a cluster named after them. Their
+    vectors are around one centre, about 0.3 alike to each other, as a person's
+    photos over the years are: alike enough to stay a card (`COHESION`), too loosely
+    for clustering to have made one."""
     rng = np.random.default_rng(start)
+    centre = rng.normal(size=512)
+    centre /= np.linalg.norm(centre)
     with Session(engine) as session, session.begin():
         person = Person(name=name, created_at=NOW, actor="test")
         session.add(person)
@@ -67,7 +72,8 @@ def _named(engine: Engine, name: str, faces: int, start: int = 0) -> tuple[int, 
             )
             session.add(item)
             session.flush()
-            v = rng.normal(size=512)
+            noise = rng.normal(size=512)
+            v = centre + 1.5 * noise / np.linalg.norm(noise)
             face = Face(
                 item_id=item.id,
                 cluster_id=named.id,
@@ -170,7 +176,7 @@ def test_un_naming_a_person_puts_their_faces_back_as_one_card(
         assert session.scalar(sa.select(sa.func.count()).select_from(FaceCluster)) == 1
     cards = client.get("/api/faces/clusters").json()["clusters"]
     assert [(c["id"], c["size"]) for c in cards] == [(body["cluster_id"], 4)]
-    # Clustering keeps them together, unlike as their vectors are.
+    # Clustering keeps them together as shaped.
     cluster(sessionmaker(migrated), 3, NOW)
     assert {_face(migrated, f).cluster_id for f in faces} == {body["cluster_id"]}
     assert all(w.fields["people_dropped"] == ["Ada"] for w in _writes(migrated))

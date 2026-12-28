@@ -6,8 +6,9 @@ actions on them, each recording its actor (plan §10).
 - **Naming** a cluster gives it and its faces the person, new or existing, with
   `assigned_by = cluster`.
 - **Merging** moves the faces of several cards into the largest, and **splitting**
-  moves selected faces into a new cluster. Either marks the clusters with the actor,
-  so clustering leaves them as they were shaped.
+  moves selected faces into a new cluster. Either marks the cluster made with the
+  actor, so clustering leaves it as it was shaped. The card faces were split from
+  isn't marked: it goes back to clustering (#239).
 - **"Not a face"** hides faces for good: the `faces` stage keeps them so it doesn't
   find them again, and clustering and recognition skip them.
 - **"Ignore this person"** gives a cluster's faces to a new ignored person, with no
@@ -43,6 +44,7 @@ from typing import Annotated
 import numpy as np
 import sqlalchemy as sa
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from numpy.typing import NDArray
 from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
@@ -63,6 +65,7 @@ from photo_triage.db.models import (
 )
 from photo_triage.pipeline import face_crops
 from photo_triage.pipeline.embed import from_blob
+from photo_triage.pipeline.face_clusters import COHESION, cohesion
 from photo_triage.pipeline.frames import frame_path
 from photo_triage.pipeline.people_writes import queue_people_writes
 from photo_triage.pipeline.regions import Box
@@ -383,6 +386,11 @@ def person_faces(
 
 
 MAX_SUGGESTIONS = 5
+SUGGESTION_QUANTILE = 0.75
+"""A card is as alike to a person as this quantile of its faces' similarities to
+them: as its most alike face for a card of one, and for a bigger card, as alike as
+a quarter of its faces are at least. So a card partly the person is still asked
+about ("Some of them"), and a mixed card with one face like them isn't (#239)."""
 
 
 class SuggestionAnswer(StrEnum):
@@ -478,8 +486,11 @@ def suggestions(
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> list[Suggestion]:
     """The cards most likely to be the person too ("Is this also NAME?"), nearest
-    first: those with a face at least `FACE_MATCH_BORDERLINE` alike to one of
-    theirs, by cosine similarity. Faces answered no for them don't count."""
+    first: those at least `FACE_MATCH_BORDERLINE` alike to them, each face by its
+    cosine similarity to the nearest of theirs and the card by the
+    `SUGGESTION_QUANTILE` of its faces'. A card whose faces aren't alike enough to
+    each other (`face_clusters.COHESION`) isn't asked about. Faces answered no for
+    them don't count."""
     _named(session, person_id)
     theirs = [
         from_blob(blob)
@@ -507,19 +518,29 @@ def suggestions(
     if not rows:
         return []
     person = np.stack(theirs).astype(np.float32)
-    best: dict[int, float] = {}
+    nearest_by_card: dict[int, list[float]] = {}
+    vectors_by_card: dict[int, list[NDArray[np.float32]]] = {}
     for start in range(0, len(rows), 1024):
         block = rows[start : start + 1024]
         vectors = np.stack([from_blob(r.embedding) for r in block]).astype(np.float32)
         nearest = (vectors @ person.T).max(axis=1)
-        for row, sim in zip(block, nearest.tolist(), strict=True):
-            if sim > best.get(row.cluster_id, -1.0):
-                best[row.cluster_id] = sim
+        for row, vector, sim in zip(block, vectors, nearest.tolist(), strict=True):
+            nearest_by_card.setdefault(row.cluster_id, []).append(sim)
+            vectors_by_card.setdefault(row.cluster_id, []).append(vector)
+    scored = {
+        cluster_id: float(np.quantile(sims, SUGGESTION_QUANTILE, method="higher"))
+        for cluster_id, sims in nearest_by_card.items()
+    }
     ranked = sorted(
-        ((sim, cluster_id) for cluster_id, sim in best.items()),
+        (
+            (sim, cluster_id)
+            for cluster_id, sim in scored.items()
+            if sim >= settings.face_match_borderline
+            and cohesion(np.stack(vectors_by_card[cluster_id])) >= COHESION
+        ),
         key=lambda pair: (-pair[0], pair[1]),
     )
-    chosen = [(c, sim) for sim, c in ranked if sim >= settings.face_match_borderline]
+    chosen = [(c, sim) for sim, c in ranked]
     chosen = chosen[:MAX_SUGGESTIONS]
     if not chosen:
         return []
@@ -971,7 +992,6 @@ def split_faces(
         for face in faces:
             face.cluster_id = cluster.id
         session.flush()
-        _shaped(session, sources, actor)
         _drop_if_empty(session, sources)
         [face_ids] = _face_ids(session, [cluster.id], CARD_FACES).values()
         return ClusterCard(id=cluster.id, size=len(faces), face_ids=face_ids)
