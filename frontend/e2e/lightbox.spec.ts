@@ -60,9 +60,15 @@ test("tapping an item opens it in the lightbox, with its date", async ({
 });
 
 const THUMBNAIL_OFFSET_PX = 14;
-/** How far apart two items must be for neither thumbnail (48 px on its long side) to
- * reach the point tapped on the other. */
-const CLEAR_PX = 48 + THUMBNAIL_OFFSET_PX;
+/** Half a thumbnail's long side (48 px), and a little more: an item this near the
+ * point tapped, both ways, may have its thumbnail drawn over it. */
+const REACH_PX = 24 + 4;
+const OFFSETS: readonly (readonly [number, number])[] = [
+  [1, 1],
+  [-1, 1],
+  [1, -1],
+  [-1, -1],
+];
 
 test("tapping a thumbnail opens its item", async ({ page, request, isMobile }) => {
   const done = await waitUntilProcessed(request);
@@ -82,52 +88,67 @@ test("tapping a thumbnail opens its item", async ({ page, request, isMobile }) =
   await expect.poll(async () => (await mapDetail(page)).sheets).toEqual([0]);
   await expect.poll(async () => (await mapDetail(page)).loaded).toBe(true);
 
-  // An item whose thumbnail is at least 36 px both ways, to tap off its centre, and
-  // that no other item's thumbnail reaches: one drawn over it would take the tap
-  // (#241, where the layout put a neighbour there on CI's phone run).
-  const visible = (await mapState(page)).visible;
-  const positions = await page.evaluate(
-    (ids) =>
-      ids.map((itemId) =>
-        (window as unknown as { __photoTriageMap: MapHook }).__photoTriageMap.pagePosition(itemId),
-      ),
-    visible,
-  );
-  const crowded = (index: number): boolean => {
-    const here = positions[index];
-    if (here === null || here === undefined) return true;
-    return positions.some(
-      (other, n) =>
-        n !== index &&
-        other !== null &&
-        Math.abs(other[0] - here[0]) < CLEAR_PX &&
-        Math.abs(other[1] - here[1]) < CLEAR_PX,
+  // An item whose thumbnail is at least 36 px both ways, to tap off its centre, at
+  // a corner no other item's thumbnail reaches: one drawn over it would take the
+  // tap (#241, #243: the layout put neighbours there on CI's phone run).
+  const findTap = async (): Promise<[number, [number, number]] | null> => {
+    const visible = (await mapState(page)).visible;
+    const positions = await page.evaluate(
+      (ids) =>
+        ids.map((itemId) =>
+          (window as unknown as { __photoTriageMap: MapHook }).__photoTriageMap.pagePosition(
+            itemId,
+          ),
+        ),
+      visible,
     );
-  };
-  let id: number | null = null;
-  for (const [index, candidate] of visible.entries()) {
-    if (crowded(index)) continue;
-    const item = (await (
-      await request.get(`/api/items/${String(candidate)}`)
-    ).json()) as ItemDetails;
-    if (item.width !== null && item.height !== null) {
-      const ratio = Math.min(item.width, item.height) / Math.max(item.width, item.height);
-      if (ratio >= 0.75) {
-        id = candidate;
-        break;
+    const clearCorner = (index: number): [number, number] | null => {
+      const here = positions[index];
+      if (here === null || here === undefined) return null;
+      for (const [dx, dy] of OFFSETS) {
+        const point: [number, number] = [
+          here[0] + dx * THUMBNAIL_OFFSET_PX,
+          here[1] + dy * THUMBNAIL_OFFSET_PX,
+        ];
+        const covered = positions.some(
+          (other, n) =>
+            n !== index &&
+            other !== null &&
+            Math.abs(other[0] - point[0]) < REACH_PX &&
+            Math.abs(other[1] - point[1]) < REACH_PX,
+        );
+        if (!covered) return point;
+      }
+      return null;
+    };
+    for (const [index, candidate] of visible.entries()) {
+      const point = clearCorner(index);
+      if (point === null) continue;
+      const item = (await (
+        await request.get(`/api/items/${String(candidate)}`)
+      ).json()) as ItemDetails;
+      if (item.width !== null && item.height !== null) {
+        const ratio = Math.min(item.width, item.height) / Math.max(item.width, item.height);
+        if (ratio >= 0.75) return [candidate, point];
       }
     }
+    return null;
+  };
+  // Zoomed in further, the points spread apart and the thumbnails stay their size.
+  let found = await findTap();
+  for (let zoom = 0; found === null && zoom < 4; zoom += 1) {
+    const box = await page.locator(".map canvas").boundingBox();
+    if (box === null) throw new Error("No map canvas");
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.wheel(0, -400);
+    await expect.poll(async () => (await mapDetail(page)).loaded).toBe(true);
+    found = await findTap();
   }
-  if (id === null) throw new Error("No item near 4:3, clear of the others, on the map");
-  const at = await page.evaluate(
-    (itemId) =>
-      (window as unknown as { __photoTriageMap: MapHook }).__photoTriageMap.pagePosition(itemId),
-    id,
-  );
-  if (at === null) throw new Error(`Item ${String(id)} isn't on the map`);
+  if (found === null) throw new Error("No item near 4:3 with a clear corner");
+  const [id, tap] = found;
   // Off its centre, within the thumbnail (48 px on its long side) but out of reach
   // of the dot under it, so it's the thumbnail that's tapped.
-  const [x, y] = [at[0] + THUMBNAIL_OFFSET_PX, at[1] + THUMBNAIL_OFFSET_PX];
+  const [x, y] = tap;
   if (isMobile) await page.touchscreen.tap(x, y);
   else await page.mouse.click(x, y);
 
