@@ -117,7 +117,7 @@ def test_the_fake_finds_the_same_face_with_the_same_vector() -> None:
     [face] = fake.detect(picture)
     vector = fake.embed(picture, [face])
 
-    assert min(face.width, face.height) == pytest.approx(90)
+    assert min(face.width, face.height) == pytest.approx(120)
     assert vector.shape == (1, 512)
     assert np.linalg.norm(vector[0]) == pytest.approx(1.0)
     assert np.array_equal(vector, fake.embed(picture, fake.detect(picture)))

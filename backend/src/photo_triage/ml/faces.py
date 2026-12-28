@@ -204,8 +204,9 @@ def _normalised(vectors: NDArray[Any]) -> Vectors:
     return (vectors / np.linalg.norm(vectors, axis=1, keepdims=True)).astype(np.float32)
 
 
-FAKE_FACE_SHARE = 0.3
-"""The side of `FakeFaces`' face, as a share of the picture's short side."""
+FAKE_FACE_SHARE = 0.4
+"""The side of `FakeFaces' face, as a share of the picture's short side: 96 px in
+the fixtures' 320 by 240 videos, over `FACE_MIN_SIZE` (80)."""
 FAKE_SCORE = 0.9
 
 
