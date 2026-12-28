@@ -18,11 +18,23 @@ HDBSCAN never makes all the faces one cluster, so if every unassigned face is on
 person's, they're clusters of one. With more than one person's faces left, as in any
 real library, that doesn't arise.
 
+HDBSCAN picks its clusters by "leaf" selection, the finest it finds, not the
+default "excess of mass" (#239). Once most of a library's people are named, the
+faces left to cluster are mostly strangers, with no dense groups among them, and
+excess of mass took the whole loose mass for one stable cluster: on the real
+library, 1,869 faces of different people, chained through faces a little alike.
+Leaf selection put none of the labelled faces with anyone else's there. A cluster
+whose faces aren't alike enough (`COHESION`) is broken up all the same, as a
+safety net.
+
 Clusters with a person keep their faces, and so do the faces with a person. So does
-a cluster someone has merged or split (it has an `actor`): clustering doesn't undo
-them. Faces marked "not a face" aren't clustered. Each
-new cluster keeps the id of the old one it shares the most faces with, so a
-clustering that finds the same groups changes nothing. Old clusters with no person
+a cluster someone has merged, or made by splitting faces out (it has an `actor`):
+clustering doesn't undo them, unless it isn't alike enough (`COHESION`). Then it's
+handed back to clustering, and any noes answered for a person about its faces as a
+card ("Is this also NAME?") are undone: the question was a bad one. Faces marked
+"not a face" aren't clustered. Each new cluster keeps the id of the old one it
+shares the most faces with, so a clustering that finds the same groups changes
+nothing. Old clusters with no person
 that no group takes over are deleted. One holding a face with a person, named on
 its own, is left to that face, which isn't touched, and isn't given to a group.
 """
@@ -30,7 +42,7 @@ its own, is left to that face, which isn't touched, and isn't given to a group.
 import datetime as dt
 import logging
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, cast
 
 import numpy as np
@@ -43,7 +55,7 @@ from scipy.sparse.csgraph import (  # pyright: ignore[reportMissingTypeStubs]
 from sklearn.cluster import HDBSCAN  # pyright: ignore[reportMissingTypeStubs]
 from sqlalchemy.orm import Session, sessionmaker
 
-from photo_triage.db.models import Face, FaceCluster
+from photo_triage.db.models import ConfirmAnswer, Face, FaceCluster, FaceConfirmation
 from photo_triage.pipeline.embed import from_blob
 
 logger = logging.getLogger(__name__)
@@ -57,8 +69,14 @@ LINK_SIMILARITY = 0.25
 """The least cosine similarity at which two faces are linked. Unrelated faces are
 all about equally far apart (ArcFace puts different people near 0; the fixtures'
 are 0.13 at most), which HDBSCAN can take for a sparse cluster of its own, so they
-aren't linked at all. A person's frontal faces are 0.4 and up. Calibrated on the
-real library later in Phase 6."""
+aren't linked at all. A person's frontal faces are 0.4 and up. Checked on the real
+library with `leaf` selection (#239): no cluster mixed people at 0.25, 0.3 or 0.35,
+and 0.25 grouped the most faces (500 clusters of 3 or more, against 475 at 0.35)."""
+COHESION = 0.15
+"""The least mean cosine similarity between a cluster's faces. Below it, the faces
+are strangers chained together, and the cluster is broken up. On the real library
+(#239), every person labelled by hand had a median of 0.17 or more between their
+own faces (95% of them 0.27 or more), and the card of strangers 0.03."""
 BLOCK_ROWS = 256
 """Rows of the similarity matrix computed at once: 50 MB against 50,000 faces."""
 _APART = 2.0
@@ -125,6 +143,16 @@ def neighbour_graph(vectors: NDArray[np.float32], neighbours: int) -> Graph:
     return Graph(distances, links)
 
 
+def cohesion(vectors: NDArray[np.float32]) -> float:
+    """The mean cosine similarity between each pair of the unit `vectors`, from their
+    sum, without comparing every pair: 1 for fewer than two."""
+    count = len(vectors)
+    if count < 2:
+        return 1.0
+    total = vectors.astype(np.float64).sum(axis=0)
+    return float((total @ total - count) / (count * (count - 1)))
+
+
 def labels(vectors: NDArray[np.float32], min_cluster_size: int) -> NDArray[np.int64]:
     """A cluster number for each of the unit `vectors`, from 0. Each noise point has
     one of its own.
@@ -132,7 +160,7 @@ def labels(vectors: NDArray[np.float32], min_cluster_size: int) -> NDArray[np.in
     HDBSCAN's clusters are then split into the parts their links hold together, and
     parts under `min_cluster_size` are noise: faces only `_APART` from the rest tie
     with every merge at that distance, and HDBSCAN can put them in a cluster they
-    aren't like."""
+    aren't like. So are parts not alike enough (`COHESION`)."""
     count = len(vectors)
     if count < max(min_cluster_size, 2):
         return np.arange(count, dtype=np.int64)
@@ -141,6 +169,7 @@ def labels(vectors: NDArray[np.float32], min_cluster_size: int) -> NDArray[np.in
         min_cluster_size=min_cluster_size,
         min_samples=min(min_cluster_size, count - 1),
         metric="precomputed",
+        cluster_selection_method="leaf",
         # The stubs type it as the old "warn" default's str.
         copy=True,  # pyright: ignore[reportArgumentType]
     )
@@ -155,7 +184,7 @@ def labels(vectors: NDArray[np.float32], min_cluster_size: int) -> NDArray[np.in
         part_of = np.asarray(split[1], dtype=np.int64)
         for part in range(int(split[0])):
             faces = members[part_of == part]
-            if len(faces) >= min_cluster_size:
+            if len(faces) >= min_cluster_size and cohesion(vectors[faces]) >= COHESION:
                 result[faces] = label
                 label += 1
     noise = result < 0
@@ -166,6 +195,8 @@ def labels(vectors: NDArray[np.float32], min_cluster_size: int) -> NDArray[np.in
 def cluster(sessions: sessionmaker[Session], min_cluster_size: int, now: dt.datetime) -> Clustering:
     """Cluster the faces with no person, keeping cluster ids where the faces are the
     same. Returns what it did."""
+    with sessions.begin() as session:
+        released = _release_loose(session, now)
     with sessions() as session:
         shaped = sa.select(FaceCluster.id).where(FaceCluster.actor.is_not(None))
         rows = session.execute(
@@ -191,7 +222,69 @@ def cluster(sessions: sessionmaker[Session], min_cluster_size: int, now: dt.date
         groups.setdefault(label, []).append(face_id)
 
     with sessions.begin() as session:
-        return _store(session, list(groups.values()), was, now)
+        clustering = _store(session, list(groups.values()), was, now)
+    if released:
+        clustering = replace(clustering, changed=True)
+    return clustering
+
+
+def _release_loose(session: Session, now: dt.datetime) -> int:
+    """Hand back to clustering each shaped cluster with no person whose faces still
+    to label aren't alike enough, and undo the noes answered about it as a card: a
+    person's noes on more than one of its faces. Returns how many it released."""
+    rows = session.execute(
+        sa.select(Face.cluster_id, Face.embedding)
+        .join(FaceCluster, FaceCluster.id == Face.cluster_id)
+        .where(
+            FaceCluster.actor.is_not(None),
+            FaceCluster.person_id.is_(None),
+            Face.person_id.is_(None),
+            Face.rejected_at.is_(None),
+            Face.embedding.is_not(None),
+        )
+    ).all()
+    by_cluster: dict[int, list[NDArray[np.float32]]] = {}
+    for cluster_id, blob in rows:
+        if cluster_id is not None and blob is not None:
+            by_cluster.setdefault(cluster_id, []).append(from_blob(blob))
+    loose = [
+        cluster_id
+        for cluster_id, found in by_cluster.items()
+        if cohesion(np.stack(found).astype(np.float32)) < COHESION
+    ]
+    for cluster_id in loose:
+        faces = sa.select(Face.id).where(Face.cluster_id == cluster_id)
+        noes = (
+            FaceConfirmation.face_id.in_(faces),
+            FaceConfirmation.answer == ConfirmAnswer.NO,
+            FaceConfirmation.undone_at.is_(None),
+        )
+        carded = list(
+            session.scalars(
+                sa.select(FaceConfirmation.person_id)
+                .where(*noes)
+                .group_by(FaceConfirmation.person_id)
+                .having(sa.func.count() > 1)
+            )
+        )
+        undoing = list(
+            session.scalars(
+                sa.select(FaceConfirmation).where(*noes, FaceConfirmation.person_id.in_(carded))
+            )
+        )
+        for answer in undoing:
+            answer.undone_at = now
+        session.execute(
+            sa.update(FaceCluster).where(FaceCluster.id == cluster_id).values(actor=None)
+        )
+        logger.info(
+            "Card %d's %d faces aren't alike enough: handed back to clustering, with %d noes"
+            " about it undone",
+            cluster_id,
+            len(by_cluster[cluster_id]),
+            len(undoing),
+        )
+    return len(loose)
 
 
 def _store(

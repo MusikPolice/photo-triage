@@ -51,6 +51,23 @@ def _vector(seed: int) -> bytes:
     return to_blob((v / np.linalg.norm(v)).astype(np.float32))
 
 
+def _alike(engine: Engine, face_ids: list[int], seed: int = 0) -> None:
+    """Give the faces vectors around one centre, about 0.3 alike to each other: as
+    alike as a person's photos over the years, more than `COHESION`."""
+    rng = np.random.default_rng(seed)
+    centre = rng.normal(size=512)
+    centre /= np.linalg.norm(centre)
+    with Session(engine) as session, session.begin():
+        for face_id in face_ids:
+            noise = rng.normal(size=512)
+            v = centre + 1.5 * noise / np.linalg.norm(noise)
+            session.execute(
+                sa.update(Face)
+                .where(Face.id == face_id)
+                .values(embedding=to_blob((v / np.linalg.norm(v)).astype(np.float32)))
+            )
+
+
 def _card(engine: Engine, size: int, scores: list[float] | None = None) -> tuple[int, list[int]]:
     """A cluster of `size` faces, one photo each, scored `scores` (0.9 if not given)."""
     with Session(engine) as session, session.begin():
@@ -185,6 +202,7 @@ def test_merging_moves_the_faces_into_the_largest_card(
 ) -> None:
     small, small_faces = _card(migrated, 2)
     big, big_faces = _card(migrated, 4)
+    _alike(migrated, small_faces + big_faces)
     response = client.post("/api/faces/clusters/merge", json={"cluster_ids": [small, big]})
     assert response.status_code == 200, response.text
     assert (response.json()["id"], response.json()["size"]) == (big, 6)
@@ -195,7 +213,8 @@ def test_merging_moves_the_faces_into_the_largest_card(
         assert merged is not None and merged.actor == ANONYMOUS
     assert {_face(migrated, f).cluster_id for f in small_faces + big_faces} == {big}
 
-    # Clustering leaves the merge as it is: their vectors are unlike each other's.
+    # Clustering leaves the merge as it is, though its faces are too loosely alike
+    # for it to have made it.
     cluster(sessionmaker(migrated), 3, NOW)
     assert {_face(migrated, f).cluster_id for f in small_faces + big_faces} == {big}
     assert client.post("/api/faces/clusters/merge", json={"cluster_ids": [big]}).status_code == 422
@@ -203,6 +222,7 @@ def test_merging_moves_the_faces_into_the_largest_card(
 
 def test_splitting_moves_the_faces_into_a_new_card(client: TestClient, migrated: Engine) -> None:
     card, faces = _card(migrated, 5)
+    _alike(migrated, faces[:2])
     response = client.post("/api/faces/split", json={"face_ids": faces[:2]})
     assert response.status_code == 200, response.text
     new = response.json()["id"]
@@ -212,12 +232,15 @@ def test_splitting_moves_the_faces_into_a_new_card(client: TestClient, migrated:
         made = session.get(FaceCluster, new)
         source = session.get(FaceCluster, card)
         assert made is not None and source is not None
-        assert (made.actor, source.actor) == (ANONYMOUS, ANONYMOUS)
+        # The card they came from goes back to clustering (#239).
+        assert (made.actor, source.actor) == (ANONYMOUS, None)
     cluster(sessionmaker(migrated), 3, NOW)
-    assert [_face(migrated, f).cluster_id for f in faces] == [new, new, card, card, card]
+    after = [_face(migrated, f).cluster_id for f in faces]
+    assert after[:2] == [new, new]
+    assert new not in after[2:]
 
     # Faces with a person can't be split out.
-    client.post(f"/api/faces/clusters/{card}/name", json={"name": "Tony"})
+    client.post(f"/api/faces/clusters/{after[2]}/name", json={"name": "Tony"})
     assert client.post("/api/faces/split", json={"face_ids": faces[2:3]}).status_code == 409
     assert client.post("/api/faces/split", json={"face_ids": [9999]}).status_code == 404
 

@@ -258,8 +258,9 @@ def test_suggestions_are_the_cards_nearest_the_person(
             session.flush()
             cards.append(card.id)
     near, nearer, far = cards
-    faces.add(like(a, 0.5, 10), cluster_id=near)
-    faces.add(like(a, 0.1, 11), cluster_id=near)
+    first = like(a, 0.5, 10)
+    faces.add(first, cluster_id=near)
+    faces.add(like(first, 0.5, 11), cluster_id=near)  # a card's faces are alike
     faces.add(like(a, 0.7, 12), cluster_id=nearer)
     faces.add(like(a, 0.1, 13), cluster_id=far)
     client = TestClient(create_app(settings))
@@ -269,6 +270,37 @@ def test_suggestions_are_the_cards_nearest_the_person(
     assert [(s["card"]["id"], s["card"]["size"]) for s in found] == [(nearer, 1), (near, 2)]
     assert found[0]["similarity"] == pytest.approx(0.7, abs=1e-3)
     assert client.get("/api/people/999/suggestions").status_code == 404
+
+
+def test_a_card_with_one_face_like_the_person_isn_t_suggested(
+    faces: Faces, migrated: Engine, settings: Settings
+) -> None:
+    # #239: a card of strangers was offered for nearly everyone named, by its one
+    # face most like them.
+    settings.photo_dir.mkdir(exist_ok=True)
+    ada = faces.person("Ada")
+    a = unit(1)
+    faces.add(a, ada)
+    with Session(migrated) as session, session.begin():
+        made = [FaceCluster(created_at=NOW) for _ in range(2)]
+        session.add_all(made)
+        session.flush()
+        mixed, partly = (c.id for c in made)
+    # One face like her among strangers unlike her and each other.
+    faces.add(like(a, 0.6, 10), cluster_id=mixed)
+    for axis in range(20, 28):
+        faces.add(unit(*([0.0] * axis + [1.0])), cluster_id=mixed)
+    # A card partly her, a quarter or more of its faces, is still asked about.
+    her = like(a, 0.6, 30)
+    faces.add(her, cluster_id=partly)
+    faces.add(like(her, 0.9, 31), cluster_id=partly)
+    for seed in range(32, 38):
+        faces.add(like(her, 0.4, seed), cluster_id=partly)
+    client = TestClient(create_app(settings))
+
+    found = client.get(f"/api/people/{ada}/suggestions").json()
+
+    assert [s["card"]["id"] for s in found] == [partly]
 
 
 def test_the_worker_recognizes_before_it_clusters(

@@ -14,9 +14,11 @@ from sqlalchemy.orm import Session, sessionmaker
 from test_embeddings import SUPPORTED, Pipeline
 
 from photo_triage.db.models import (
+    ConfirmAnswer,
     Face,
     FaceAssignment,
     FaceCluster,
+    FaceConfirmation,
     FaceSource,
     Item,
     Job,
@@ -268,9 +270,23 @@ def test_clustering_is_due_once_faces_have_changed_and_none_are_left_to_find(
         session.execute(
             sa.update(Job)
             .where(Job.stage == Stage.FACE_CLUSTERS)
-            .values(status=JobStatus.DONE, finished_at=NOW + dt.timedelta(minutes=1))
+            .values(
+                status=JobStatus.DONE,
+                finished_at=NOW + dt.timedelta(minutes=1),
+                stage_version=cluster_schedule.VERSION,
+            )
         )
         assert not cluster_schedule.due(session)  # clustered since
+        # New clustering rules cluster again, though no faces changed (#239).
+        session.execute(
+            sa.update(Job).where(Job.stage == Stage.FACE_CLUSTERS).values(stage_version="1")
+        )
+        assert cluster_schedule.due(session)
+        session.execute(
+            sa.update(Job)
+            .where(Job.stage == Stage.FACE_CLUSTERS)
+            .values(stage_version=cluster_schedule.VERSION)
+        )
         _job(session, Stage.FACES, JobStatus.DONE, NOW + dt.timedelta(minutes=2))
         assert cluster_schedule.due(session)
 
@@ -315,3 +331,90 @@ def test_the_worker_clusters_once_the_faces_are_found(pipeline: Pipeline, librar
     # Nothing changed, so a reconcile queues no clustering.
     pipeline.later()
     assert Stage.FACE_CLUSTERS not in pipeline.worker.reconcile()
+
+
+def _crowd(count: int, seed: int) -> NDArray[np.float32]:
+    """Strangers, each a mix of 3 of 200 traits: each about 0.4 alike to its nearest
+    and unlike nearly every other, as the faces left once most people are named."""
+    rng = np.random.default_rng(seed)
+    traits = _unit(rng.normal(size=(200, DIM)))
+    picks = [traits[rng.choice(200, 3, replace=False)].sum(axis=0) for _ in range(count)]
+    return _unit(np.stack(picks).astype(np.float64))
+
+
+def test_strangers_left_once_most_are_named_make_no_big_card(migrated: Engine) -> None:
+    # #239: after naming, the faces left were one card of 1,869 strangers.
+    with Session(migrated) as session, session.begin():
+        person = Person(name="Tony", created_at=NOW, actor="test")
+        session.add(person)
+        session.flush()
+        person_id = person.id
+    _add_faces(migrated, _faces_of(_people(1)[0], 30, 1), person_id=person_id)
+    strangers = _add_faces(migrated, _crowd(400, 2))
+
+    cluster(sessionmaker(migrated), 3, NOW)
+
+    held = set(strangers)
+    assert max(len(set(faces) & held) for faces in _clusters(migrated).values()) < 30
+
+
+def _confirm_no(engine: Engine, face_ids: list[int], person_id: int) -> None:
+    with Session(engine) as session, session.begin():
+        session.add_all(
+            FaceConfirmation(
+                face_id=face_id,
+                person_id=person_id,
+                answer=ConfirmAnswer.NO,
+                actor="test",
+                decided_at=NOW,
+            )
+            for face_id in face_ids
+        )
+
+
+def _undone(engine: Engine) -> dict[tuple[int, int], bool]:
+    with Session(engine) as session:
+        return {
+            (c.face_id, c.person_id): c.undone_at is not None
+            for c in session.scalars(sa.select(FaceConfirmation))
+        }
+
+
+def test_a_shaped_card_of_strangers_goes_back_with_its_card_noes_undone(
+    migrated: Engine,
+) -> None:
+    with Session(migrated) as session, session.begin():
+        people = [Person(name=n, created_at=NOW, actor="test") for n in ("Ralph", "Basil")]
+        session.add_all(people)
+        session.flush()
+        ralph, basil = (p.id for p in people)
+    centres = _people(2, seed=5)
+    _add_faces(migrated, _faces_of(centres[0], 3, 6), person_id=ralph)
+    _add_faces(migrated, _faces_of(centres[1], 3, 7), person_id=basil)
+    loose = _add_faces(migrated, _crowd(40, 8))
+    alike = _add_faces(migrated, _faces_of(_people(1, seed=9)[0], 4, 10))
+    with Session(migrated) as session, session.begin():
+        cards = [FaceCluster(created_at=NOW, actor="someone") for _ in range(2)]
+        session.add_all(cards)
+        session.flush()
+        loose_card, alike_card = (c.id for c in cards)
+        session.execute(sa.update(Face).where(Face.id.in_(loose)).values(cluster_id=loose_card))
+        session.execute(sa.update(Face).where(Face.id.in_(alike)).values(cluster_id=alike_card))
+    # "No" to the whole card for Ralph, and one face declined for Basil in the queue.
+    _confirm_no(migrated, loose, ralph)
+    _confirm_no(migrated, loose[:1], basil)
+    _confirm_no(migrated, alike, ralph)
+
+    result = cluster(sessionmaker(migrated), 3, NOW)
+
+    assert result.changed
+    with Session(migrated) as session:
+        shaped = session.get(FaceCluster, alike_card)
+        assert shaped is not None and shaped.actor == "someone"
+    after = _clusters(migrated)
+    assert after[alike_card] == alike  # a shaped card alike enough stays as it is
+    assert max(len(set(faces) & set(loose)) for faces in after.values()) < 30
+    undone = _undone(migrated)
+    assert all(undone[(f, ralph)] for f in loose)
+    assert not undone[(loose[0], basil)]
+    assert not any(undone[(f, ralph)] for f in alike)

@@ -10,6 +10,9 @@ clustered once at its end rather than after every item. One parked after failing
 doesn't. So does a `recognize` job, which runs first, so the faces clustered are
 those recognition left unassigned; one that changed assignments makes clustering
 due again (`photo_triage.worker.recognize_schedule`).
+
+It's due as well once the clustering's `VERSION` changes, so a library is clustered
+again by new rules without waiting for its faces to change.
 """
 
 import sqlalchemy as sa
@@ -18,10 +21,16 @@ from sqlalchemy.orm import Session
 from photo_triage.db.models import JOB_IS_OPEN, Job, JobStatus
 from photo_triage.worker.queue import JobQueue, Stage
 
+VERSION = "2+leaf, cohesion"
+"""The clustering's rules (`photo_triage.pipeline.face_clusters`), recorded on its
+jobs: "leaf" selection and the cohesion guard (#239). Here, not there, so checking
+it doesn't import scikit-learn."""
+
 
 def due(session: Session) -> bool:
     """Whether no `faces` or `recognize` job is open, and one changed its output
-    since the last clustering, or there's been no clustering since one did."""
+    since the last clustering, or there's been no clustering since one did, or the
+    last was by another `VERSION`."""
     waiting_on = session.scalar(
         sa.select(
             sa.exists().where(Job.stage.in_([Stage.FACES, Stage.RECOGNIZE]), sa.text(JOB_IS_OPEN))
@@ -39,7 +48,17 @@ def due(session: Session) -> bool:
             Job.stage == Stage.FACE_CLUSTERS, Job.status == JobStatus.DONE
         )
     )
-    return changed_at is not None and (clustered_at is None or clustered_at < changed_at)
+    if changed_at is None:
+        return False
+    if clustered_at is None or clustered_at < changed_at:
+        return True
+    last_version = session.scalar(
+        sa.select(Job.stage_version)
+        .where(Job.stage == Stage.FACE_CLUSTERS, Job.status == JobStatus.DONE)
+        .order_by(Job.finished_at.desc())
+        .limit(1)
+    )
+    return last_version != VERSION
 
 
 def waiting(session: Session) -> bool:

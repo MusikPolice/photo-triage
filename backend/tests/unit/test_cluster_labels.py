@@ -2,9 +2,10 @@
 noise point a cluster of its own."""
 
 import numpy as np
+import pytest
 from numpy.typing import NDArray
 
-from photo_triage.pipeline.face_clusters import labels, neighbour_graph
+from photo_triage.pipeline.face_clusters import COHESION, cohesion, labels, neighbour_graph
 
 DIM = 512
 
@@ -112,3 +113,32 @@ def test_the_same_face_twice_is_still_linked() -> None:
     vectors = np.concatenate([groups([5, 4]), groups([5, 4])[:1]])
     found = labels(vectors, 3)
     assert found[0] == found[9]
+
+
+def _crowd(count: int, seed: int) -> NDArray[np.float32]:
+    """Strangers, each a mix of 3 of 200 traits: a face shares a trait with a few
+    others, so it's about 0.4 alike to its nearest and unlike nearly every other,
+    with no dense groups. On the real library's leftover faces (#239) HDBSCAN's
+    default selection took such a crowd for one cluster: here, 236 of 400."""
+    rng = np.random.default_rng(seed)
+    traits = _unit(rng.normal(size=(200, DIM)))
+    picks = [traits[rng.choice(200, 3, replace=False)].sum(axis=0) for _ in range(count)]
+    return _unit(np.stack(picks).astype(np.float64))
+
+
+def test_cohesion_is_the_mean_similarity_between_pairs() -> None:
+    vectors = groups([4, 3], spread=0.05, seed=7)
+    sims = vectors @ vectors.T
+    pairs = sims[np.triu_indices(len(vectors), 1)]
+    assert cohesion(vectors) == pytest.approx(float(pairs.mean()), abs=1e-5)
+    assert cohesion(vectors[:1]) == 1.0
+
+
+def test_a_crowd_of_strangers_is_never_one_big_cluster() -> None:
+    crowd = _crowd(400, seed=1)
+    assert cohesion(crowd) < COHESION
+    vectors = np.concatenate([groups([6], seed=9), crowd])
+    found = _partition(labels(vectors, 3))
+    assert list(range(6)) in found
+    assert max(len(c) for c in found if c[0] >= 6) < 30
+    assert all(cohesion(vectors[c]) >= COHESION for c in found)
