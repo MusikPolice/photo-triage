@@ -330,6 +330,11 @@ class FaceConfirmation(Base):
     actor: Mapped[str] = mapped_column(sa.String(255))
     decided_at: Mapped[dt.datetime] = mapped_column(UTCDateTime)
     undone_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime)
+    named_person_id: Mapped[int | None] = mapped_column(
+        sa.ForeignKey("people.id", ondelete="SET NULL")
+    )
+    """For "No, it's…" (#233): who the face was named instead, taken off again if
+    the answer's undone."""
 
 
 class FaceLease(Base):

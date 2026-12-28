@@ -1,10 +1,13 @@
 <script lang="ts">
   /* Confirming borderline faces (plan §6.9 step 4): one at a time, "Is this NAME?",
    * the face beside some of theirs. Yes gives it the person; No means it won't be
-   * asked about them again; Undo takes the last answer back. On a desktop, y, n and
-   * u do the same. The face is held for this tab while it's shown. */
+   * asked about them again; "No, it's…" (#233) says so and names who it is instead,
+   * with the card naming field's suggestions; Undo takes the last answer back. On a
+   * desktop, y, n, o and u do the same. The face is held for this tab while it's
+   * shown. */
   import {
     answerFace,
+    answerSomeoneElse,
     getNextFace,
     releaseFace,
     releaseFaceBeacon,
@@ -15,7 +18,15 @@
     type ConfirmItem,
   } from "./lib/confirm";
   import { reviewerToken } from "./lib/duplicates";
-  import { cropUrl } from "./lib/people";
+  import {
+    cropUrl,
+    existingPerson,
+    faceCount,
+    getPeople,
+    nearestName,
+    suggestions,
+    type PersonSummary,
+  } from "./lib/people";
   import { ROUTE_HREF } from "./lib/route";
 
   const reviewer = reviewerToken(sessionStorageOrNull());
@@ -34,8 +45,21 @@
   let busy = $state(false);
   let failure = $state<string | null>(null);
   let message = $state<string | null>(null);
-  /** The last answer, for Undo: its id, and what it was, for the message. */
-  let last = $state.raw<{ id: number; answer: ConfirmAnswer; name: string } | null>(null);
+  /** The last answer, for Undo. */
+  let last = $state.raw<{ id: number } | null>(null);
+  /** "No, it's…": the name field is open, with what's typed. */
+  let naming = $state(false);
+  let typed = $state("");
+  let people = $state.raw<PersonSummary[]>([]);
+  let field = $state<HTMLInputElement | null>(null);
+
+  const trimmed = $derived(typed.trim());
+  const offered = $derived(suggestions(people, typed));
+  const joins = $derived(existingPerson(people, trimmed));
+  const snap = $derived(joins === undefined ? nearestName(people, trimmed) : null);
+  const isAsked = $derived(
+    item !== null && trimmed.toLowerCase() === item.person.name.toLowerCase(),
+  );
 
   function describe(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
@@ -43,6 +67,8 @@
 
   async function load(): Promise<void> {
     failure = null;
+    naming = false;
+    typed = "";
     try {
       const next = await getNextFace(reviewer);
       item = next.item;
@@ -66,6 +92,37 @@
     };
   });
 
+  async function openNaming(): Promise<void> {
+    if (item === null || busy) return;
+    naming = true;
+    try {
+      people = await getPeople();
+    } catch {
+      people = []; // naming still works, without suggestions
+    }
+  }
+
+  $effect(() => {
+    if (naming) field?.focus();
+  });
+
+  async function someoneElse(): Promise<void> {
+    if (item === null || busy || trimmed === "" || isAsked) return;
+    const asked = item;
+    busy = true;
+    message = null;
+    try {
+      const answered = await answerSomeoneElse(asked.face_id, reviewer, trimmed);
+      last = { id: answered.confirmation_id };
+      message = `Not ${asked.person.name}: named ${answered.named?.name ?? trimmed}.`;
+      await load();
+    } catch (error) {
+      message = `Couldn't answer: ${describe(error)}`;
+    } finally {
+      busy = false;
+    }
+  }
+
   async function respond(answer: ConfirmAnswer): Promise<void> {
     if (item === null || busy) return;
     const asked = item;
@@ -73,7 +130,7 @@
     message = null;
     try {
       const id = await answerFace(asked.face_id, reviewer, answer);
-      last = { id, answer, name: asked.person.name };
+      last = { id };
       message =
         answer === "yes" ? `Named ${asked.person.name}.` : `Not ${asked.person.name}: noted.`;
       await load();
@@ -111,9 +168,10 @@
       altKey: event.altKey,
       target: event.target instanceof HTMLElement ? event.target : null,
     });
-    if (action === null) return;
+    if (action === null || naming) return;
     event.preventDefault();
     if (action === "undo") void undo();
+    else if (action === "other") void openNaming();
     else void respond(action);
   }
 </script>
@@ -170,7 +228,70 @@
       <button type="button" disabled={busy} onclick={() => respond("no")}
         >No<span class="key" aria-hidden="true">n</span></button
       >
+      <button type="button" disabled={busy || naming} onclick={openNaming}
+        >No, it's…<span class="key" aria-hidden="true">o</span></button
+      >
     </div>
+    {#if naming}
+      <form
+        class="naming"
+        onsubmit={(event) => {
+          event.preventDefault();
+          void someoneElse();
+        }}
+      >
+        <label for="someone-else">Who is it?</label>
+        <div class="row">
+          <input
+            id="someone-else"
+            bind:this={field}
+            type="text"
+            autocomplete="off"
+            list="someone-else-people"
+            maxlength="255"
+            bind:value={typed}
+            onkeydown={(event) => {
+              if (event.key === "Escape") {
+                event.preventDefault();
+                naming = false;
+                typed = "";
+              }
+            }}
+          />
+          <datalist id="someone-else-people">
+            {#each offered as person (person.id)}
+              <option value={person.name}></option>
+            {/each}
+          </datalist>
+          <button type="submit" class="yes" disabled={busy || trimmed === "" || isAsked}
+            >Name</button
+          >
+          <button
+            type="button"
+            class="quiet"
+            onclick={() => {
+              naming = false;
+              typed = "";
+            }}>Cancel</button
+          >
+        </div>
+        {#if isAsked}
+          <p class="hint muted">That's who it's asking about: answer Yes.</p>
+        {:else if joins !== undefined}
+          <p class="hint muted">Adds it to {joins.name} ({faceCount(joins.face_count)}).</p>
+        {:else if snap !== null}
+          <p class="hint">
+            <button
+              type="button"
+              class="link"
+              onclick={() => {
+                typed = snap.name;
+              }}>Did you mean {snap.name}?</button
+            >
+          </p>
+        {/if}
+      </form>
+    {/if}
   </section>
 {/if}
 
@@ -276,7 +397,41 @@
 
   .answers {
     display: flex;
+    flex-wrap: wrap;
     gap: 0.75rem;
+  }
+
+  .naming {
+    margin-top: 1rem;
+  }
+
+  .naming label {
+    display: block;
+    margin-bottom: 0.25rem;
+    color: var(--muted);
+    font-size: 0.875rem;
+  }
+
+  .row {
+    display: flex;
+    gap: 0.5rem;
+    max-width: 28rem;
+  }
+
+  .row input {
+    flex: 1;
+    min-width: 0;
+    padding: 0.3rem 0.6rem;
+    border: 1px solid var(--border);
+    border-radius: 0.375rem;
+    background: var(--bg);
+    color: inherit;
+    font: inherit;
+  }
+
+  .hint {
+    margin: 0.375rem 0 0;
+    font-size: 0.875rem;
   }
 
   .answers button {
@@ -321,6 +476,12 @@
   button:disabled {
     cursor: default;
     opacity: 0.6;
+  }
+
+  button.quiet {
+    border-color: transparent;
+    background: none;
+    color: var(--muted);
   }
 
   button.link {

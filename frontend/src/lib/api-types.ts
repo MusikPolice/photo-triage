@@ -291,7 +291,7 @@ export interface paths {
     put?: never;
     /**
      * Answer
-     * @description Yes, it's the person; or no, it isn't.
+     * @description Yes, it's the person; or no, it isn't, and maybe who it is instead.
      */
     post: operations["answer_api_faces_confirm__face_id__answer_post"];
     delete?: never;
@@ -1213,6 +1213,8 @@ export interface components {
     /** ConfirmAnswerRequest */
     ConfirmAnswerRequest: {
       answer: components["schemas"]["ConfirmAnswer"];
+      /** Name */
+      name?: string | null;
       /** Reviewer */
       reviewer: string;
     };
@@ -1220,6 +1222,7 @@ export interface components {
     ConfirmAnswered: {
       /** Confirmation Id */
       confirmation_id: number;
+      named?: components["schemas"]["PersonRef"] | null;
     };
     /** ConfirmCount */
     ConfirmCount: {
@@ -2447,21 +2450,19 @@ export interface operations {
         };
         content?: never;
       };
-      /** @description Another reviewer has it */
+      /** @description Another reviewer has it, or the name is the person asked about */
       409: {
         headers: {
           [name: string]: unknown;
         };
         content?: never;
       };
-      /** @description Validation Error */
+      /** @description A name with a yes */
       422: {
         headers: {
           [name: string]: unknown;
         };
-        content: {
-          "application/json": components["schemas"]["HTTPValidationError"];
-        };
+        content?: never;
       };
     };
   };

@@ -41,7 +41,11 @@ async function fakeQueue(page: Page, asked: Asked[]): Promise<void> {
     if (path.endsWith("/answer")) {
       const face = Number(path.split("/").at(-2));
       answered.set(nextId, face);
-      return json(route, { confirmation_id: nextId++ });
+      const body = route.request().postDataJSON() as { name?: string };
+      return json(route, {
+        confirmation_id: nextId++,
+        named: body.name === undefined ? null : { id: 2, name: body.name },
+      });
     }
     if (path.endsWith("/undo")) {
       const id = Number(path.split("/").at(-2));
@@ -84,4 +88,39 @@ test("answering moves on to the next face, and undo brings it back", async ({ pa
   await expect(page.getByRole("status")).toContainText("Undone.");
   await expect(page.getByRole("heading", { name: "Is this Alex Fake?" })).toBeVisible();
   await expect(page.getByText("2 faces to confirm")).toBeVisible();
+});
+
+test("No, it's… names who the face is instead, and undo takes it back", async ({
+  page,
+  request,
+}, info) => {
+  // #233.
+  await waitUntilProcessed(request);
+  const cards = (await (
+    await request.get("/api/faces/clusters?limit=2&faces=1")
+  ).json()) as ClusterPage;
+  const [first, second] = cards.clusters.map((c) => c.face_ids[0] ?? 0);
+  if (first === undefined || second === undefined) throw new Error("Too few faces");
+  await fakeQueue(page, [
+    { face: first, name: "Alex Fake" },
+    { face: second, name: "Bo Fake" },
+  ]);
+
+  await page.goto("/people/confirm");
+  await expect(page.getByRole("heading", { name: "Is this Alex Fake?" })).toBeVisible();
+  if (info.project.name === "desktop") await page.keyboard.press("o");
+  else await page.getByRole("button", { name: /^No, it's/ }).click();
+  const field = page.getByRole("combobox", { name: "Who is it?" });
+  await expect(field).toBeFocused();
+  // Typing o in the field is a letter, not the shortcut.
+  await field.fill("Cleo Fake");
+  await page.getByRole("button", { name: "Name", exact: true }).click();
+
+  await expect(page.getByRole("status")).toContainText("Not Alex Fake: named Cleo Fake.");
+  await expect(page.getByRole("heading", { name: "Is this Bo Fake?" })).toBeVisible();
+
+  await page.getByRole("status").getByRole("button", { name: "Undo" }).click();
+
+  await expect(page.getByRole("status")).toContainText("Undone.");
+  await expect(page.getByRole("heading", { name: "Is this Alex Fake?" })).toBeVisible();
 });
