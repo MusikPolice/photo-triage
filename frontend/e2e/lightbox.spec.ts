@@ -60,6 +60,9 @@ test("tapping an item opens it in the lightbox, with its date", async ({
 });
 
 const THUMBNAIL_OFFSET_PX = 14;
+/** How far apart two items must be for neither thumbnail (48 px on its long side) to
+ * reach the point tapped on the other. */
+const CLEAR_PX = 48 + THUMBNAIL_OFFSET_PX;
 
 test("tapping a thumbnail opens its item", async ({ page, request, isMobile }) => {
   const done = await waitUntilProcessed(request);
@@ -79,10 +82,31 @@ test("tapping a thumbnail opens its item", async ({ page, request, isMobile }) =
   await expect.poll(async () => (await mapDetail(page)).sheets).toEqual([0]);
   await expect.poll(async () => (await mapDetail(page)).loaded).toBe(true);
 
-  // An item whose thumbnail is at least 36 px both ways, to tap off its centre.
+  // An item whose thumbnail is at least 36 px both ways, to tap off its centre, and
+  // that no other item's thumbnail reaches: one drawn over it would take the tap
+  // (#241, where the layout put a neighbour there on CI's phone run).
   const visible = (await mapState(page)).visible;
+  const positions = await page.evaluate(
+    (ids) =>
+      ids.map((itemId) =>
+        (window as unknown as { __photoTriageMap: MapHook }).__photoTriageMap.pagePosition(itemId),
+      ),
+    visible,
+  );
+  const crowded = (index: number): boolean => {
+    const here = positions[index];
+    if (here === null || here === undefined) return true;
+    return positions.some(
+      (other, n) =>
+        n !== index &&
+        other !== null &&
+        Math.abs(other[0] - here[0]) < CLEAR_PX &&
+        Math.abs(other[1] - here[1]) < CLEAR_PX,
+    );
+  };
   let id: number | null = null;
-  for (const candidate of visible) {
+  for (const [index, candidate] of visible.entries()) {
+    if (crowded(index)) continue;
     const item = (await (
       await request.get(`/api/items/${String(candidate)}`)
     ).json()) as ItemDetails;
@@ -94,7 +118,7 @@ test("tapping a thumbnail opens its item", async ({ page, request, isMobile }) =
       }
     }
   }
-  if (id === null) throw new Error("No item near 4:3 on the map");
+  if (id === null) throw new Error("No item near 4:3, clear of the others, on the map");
   const at = await page.evaluate(
     (itemId) =>
       (window as unknown as { __photoTriageMap: MapHook }).__photoTriageMap.pagePosition(itemId),
