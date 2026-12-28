@@ -8,9 +8,11 @@ import {
   editDistance,
   existingPerson,
   faceCount,
+  answerSuggestion,
   getSuggestions,
+  suggestionKey,
+  undoSuggestion,
   nearestName,
-  nextSuggestion,
   personFromSearch,
   personHref,
   selectedOn,
@@ -195,17 +197,46 @@ describe("the suggestions after naming", () => {
   const card = (id: number) => ({ card: { id, size: 1, face_ids: [id * 10] }, similarity: 0.5 });
   const suggestions = [card(1), card(2), card(3)];
 
-  it("ask about the nearest card first, and the next once it's answered", () => {
-    expect(nextSuggestion(suggestions, new Set())?.card.id).toBe(1);
-    expect(nextSuggestion(suggestions, new Set([1]))?.card.id).toBe(2);
-    expect(nextSuggestion(suggestions, new Set([1, 2, 3]))).toBeNull();
-    expect(nextSuggestion([], new Set())).toBeNull();
-  });
-
   it("ask for the person's suggestions", async () => {
     const fetchFn = vi.fn<typeof fetch>(() => Promise.resolve(Response.json(suggestions)));
     expect(await getSuggestions(4, fetchFn)).toEqual(suggestions);
     expect(fetchFn).toHaveBeenCalledWith("/api/people/4/suggestions", expect.anything());
+  });
+
+  it("answer about a card, and undo with what the answer did", async () => {
+    const done = { named: [10, 11], declined: [12] };
+    const fetchFn = vi.fn<typeof fetch>(() => Promise.resolve(Response.json(done)));
+    expect(await answerSuggestion(4, 7, "some", [10, 11], fetchFn)).toEqual(done);
+    expect(await undoSuggestion(4, 7, done, fetchFn)).toEqual(done);
+    const [answered, undone] = fetchFn.mock.calls;
+    expect(answered?.[0]).toBe("/api/people/4/suggestions/7/answer");
+    expect(JSON.parse(answered?.[1]?.body as string)).toEqual({
+      answer: "some",
+      face_ids: [10, 11],
+    });
+    expect(undone?.[0]).toBe("/api/people/4/suggestions/7/undo");
+    expect(JSON.parse(undone?.[1]?.body as string)).toEqual(done);
+  });
+
+  it("answer with y, n, s and u, but not while typing or with a modifier", () => {
+    const key = (k: string, more: Partial<Parameters<typeof suggestionKey>[0]> = {}) =>
+      suggestionKey({
+        key: k,
+        metaKey: false,
+        ctrlKey: false,
+        altKey: false,
+        target: null,
+        ...more,
+      });
+    expect(["y", "N", "s", "u", "x"].map((k) => key(k))).toEqual([
+      "yes",
+      "no",
+      "skip",
+      "undo",
+      null,
+    ]);
+    expect(key("y", { target: { tagName: "INPUT" } })).toBeNull();
+    expect(key("y", { ctrlKey: true })).toBeNull();
   });
 });
 

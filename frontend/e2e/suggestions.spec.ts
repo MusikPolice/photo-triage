@@ -1,0 +1,68 @@
+/* "Is this also NAME?" after naming a card (plan §6.9 step 3, #232), asked in a modal.
+ * The fake face model gives every face its own vector, so naming suggests nothing:
+ * the spec answers the suggestions request itself (`page.route`) with other real
+ * cards on the page, whose crops load, and answering and undoing go to the real
+ * backend. The answers themselves are the integration tests'
+ * (`test_suggestion_answers.py`). */
+import { expect, test } from "@playwright/test";
+
+import { waitUntilProcessed } from "./stack";
+
+interface Card {
+  id: number;
+  size: number;
+  face_ids: number[];
+}
+
+test.beforeEach(async ({ request }) => {
+  await waitUntilProcessed(request);
+});
+
+test("naming a card asks about others in a modal, which can be answered, undone and stopped", async ({
+  page,
+  request,
+}, info) => {
+  const person = `Suggested ${info.project.name}`;
+  const page1 = (await (await request.get("/api/faces/clusters")).json()) as { clusters: Card[] };
+  const singles = page1.clusters.filter((card) => card.size === 1);
+  expect(singles.length).toBeGreaterThanOrEqual(3);
+  const [toName, ...others] = singles;
+  const suggested = others.slice(0, 2).map((card, n) => ({ card, similarity: 0.5 - n / 10 }));
+  await page.route("**/api/people/*/suggestions", (route) => route.fulfill({ json: suggested }));
+
+  await page.goto("/");
+  await page.locator("header").getByRole("link", { name: "People" }).click();
+  const left = page.getByText(/groups? of faces to name/);
+  await expect(left).toBeVisible();
+  const before = Number(((await left.textContent()) ?? "").trim().split(" ")[0]);
+  const card = page.getByRole("listitem", { name: "Group of 1 face", exact: true }).first();
+  await expect(card.locator("img")).toHaveAttribute(
+    "src",
+    `/api/faces/${String(toName?.face_ids[0])}/crop`,
+  );
+  await card.getByRole("combobox").fill(person);
+  await card.getByRole("button", { name: "Name", exact: true }).click();
+
+  const dialog = page.getByRole("dialog", { name: `Is this also ${person}?` });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toBeFocused();
+  await expect(dialog.getByText("1 of 2")).toBeVisible();
+  await expect(dialog.locator("img")).toHaveJSProperty("complete", true);
+
+  await dialog.getByRole("button", { name: `Yes, ${person}` }).click();
+  await expect(dialog.getByText("2 of 2")).toBeVisible();
+  await dialog.getByRole("button", { name: /^Undo/ }).click();
+  await expect(dialog.getByText("1 of 2")).toBeVisible();
+
+  if (info.project.name === "desktop") await page.keyboard.press("n");
+  else await dialog.getByRole("button", { name: /^No/ }).click();
+  await expect(dialog.getByText("2 of 2")).toBeVisible();
+
+  await dialog.getByRole("button", { name: "Stop asking" }).click();
+  await expect(dialog).toBeHidden();
+  // Only the card named is gone: the yes was undone, the no and the one not asked
+  // about stay to be named.
+  await expect
+    .poll(async () => Number(((await left.textContent()) ?? "").trim().split(" ")[0]))
+    .toBe(before - 1);
+});

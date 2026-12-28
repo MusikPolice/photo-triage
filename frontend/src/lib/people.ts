@@ -2,6 +2,7 @@
  * people named so far, and what the page needs to work them out. */
 
 import { getJson, postJson } from "./api";
+import { isShortcut, type KeyEvent } from "./confirm";
 import type { components } from "./api-types";
 
 type Schemas = components["schemas"];
@@ -39,6 +40,48 @@ export function getClusterFaces(
   fetchFn: typeof fetch = fetch,
 ): Promise<number[]> {
   return getJson<number[]>(`/faces/clusters/${String(clusterId)}/faces?limit=500`, fetchFn);
+}
+
+export type SuggestionAnswer = Schemas["SuggestionAnswer"];
+export type SuggestionAnswered = Schemas["SuggestionAnswered"];
+
+/** Answer "Is this also NAME?" about a card: yes, no, or `some` with the faces
+ * that are them. Resolves to what it did, to send back to undo it. */
+export function answerSuggestion(
+  personId: number,
+  cardId: number,
+  answer: SuggestionAnswer,
+  faceIds: readonly number[] = [],
+  fetchFn: typeof fetch = fetch,
+): Promise<SuggestionAnswered> {
+  return postJson<SuggestionAnswered>(
+    `/people/${String(personId)}/suggestions/${String(cardId)}/answer`,
+    fetchFn,
+    { answer, face_ids: faceIds },
+  );
+}
+
+/** Take an answer back: the faces it named lose the person, its noes stop counting. */
+export function undoSuggestion(
+  personId: number,
+  cardId: number,
+  done: SuggestionAnswered,
+  fetchFn: typeof fetch = fetch,
+): Promise<SuggestionAnswered> {
+  return postJson<SuggestionAnswered>(
+    `/people/${String(personId)}/suggestions/${String(cardId)}/undo`,
+    fetchFn,
+    done,
+  );
+}
+
+/** The key that answers a suggestion on a desktop, or null: y, n, s to skip and u
+ * to undo. Ignored while typing or with a modifier. */
+export function suggestionKey(event: KeyEvent): "yes" | "no" | "skip" | "undo" | null {
+  if (!isShortcut(event)) return null;
+  const keys = { y: "yes", n: "no", s: "skip", u: "undo" } as const;
+  const key = event.key.toLowerCase();
+  return key in keys ? keys[key as keyof typeof keys] : null;
 }
 
 export function getPeople(fetchFn: typeof fetch = fetch): Promise<PersonSummary[]> {
@@ -90,15 +133,6 @@ export function getSuggestions(
   fetchFn: typeof fetch = fetch,
 ): Promise<Suggestion[]> {
   return getJson<Suggestion[]>(`/people/${String(personId)}/suggestions`, fetchFn);
-}
-
-/** The suggestion to ask about next: the nearest card not answered yet (yes or
- * no), or null when none is left. */
-export function nextSuggestion(
-  suggestions: readonly Suggestion[],
-  answered: ReadonlySet<number>,
-): Suggestion | null {
-  return suggestions.find((s) => !answered.has(s.card.id)) ?? null;
 }
 
 /** Rename the person; a name someone else has merges them into that person. */

@@ -36,6 +36,7 @@ face) queue recognition too (`photo_triage.worker.recognize_schedule.queue_now`)
 import logging
 import re
 import unicodedata
+from enum import StrEnum
 from pathlib import Path
 from typing import Annotated
 
@@ -49,9 +50,11 @@ from starlette.responses import FileResponse, Response
 
 from photo_triage.api.deps import Actor, AppClock, DbSession, get_settings
 from photo_triage.db.models import (
+    ConfirmAnswer,
     Face,
     FaceAssignment,
     FaceCluster,
+    FaceConfirmation,
     Item,
     ItemFrame,
     ItemStatus,
@@ -380,6 +383,46 @@ def person_faces(
 
 
 MAX_SUGGESTIONS = 5
+
+
+class SuggestionAnswer(StrEnum):
+    """An answer to "Is this also NAME?": the whole card, none of it, or the faces
+    picked."""
+
+    YES = "yes"
+    NO = "no"
+    SOME = "some"
+
+
+class AnswerSuggestion(BaseModel):
+    answer: SuggestionAnswer
+    face_ids: list[int] = Field(default_factory=list[int], max_length=10_000)
+    """For `some`: the faces that are the person."""
+
+
+class SuggestionAnswered(BaseModel):
+    """What an answer did, to send back to undo it."""
+
+    named: list[int]
+    """Faces given the person."""
+    declined: list[int]
+    """Faces recorded as not the person."""
+
+
+class UndoSuggestion(BaseModel):
+    named: list[int] = Field(default_factory=list[int], max_length=10_000)
+    declined: list[int] = Field(default_factory=list[int], max_length=10_000)
+
+
+def _declined(person_id: int) -> sa.Select[int]:
+    """The faces answered no for the person, and not undone."""
+    return sa.select(FaceConfirmation.face_id).where(
+        FaceConfirmation.person_id == person_id,
+        FaceConfirmation.answer == ConfirmAnswer.NO,
+        FaceConfirmation.undone_at.is_(None),
+    )
+
+
 COLOURED_PEOPLE = 3
 """People the map colours by person: the categorical palette's three slots that stay
 apart on a scatter for colour-blind readers too (dataviz reference palette)."""
@@ -436,7 +479,7 @@ def suggestions(
 ) -> list[Suggestion]:
     """The cards most likely to be the person too ("Is this also NAME?"), nearest
     first: those with a face at least `FACE_MATCH_BORDERLINE` alike to one of
-    theirs, by cosine similarity."""
+    theirs, by cosine similarity. Faces answered no for them don't count."""
     _named(session, person_id)
     theirs = [
         from_blob(blob)
@@ -454,7 +497,12 @@ def suggestions(
     rows = session.execute(
         sa.select(Face.cluster_id, Face.embedding)
         .join(FaceCluster, FaceCluster.id == Face.cluster_id)
-        .where(FaceCluster.person_id.is_(None), Face.embedding.is_not(None), *_TO_LABEL)
+        .where(
+            FaceCluster.person_id.is_(None),
+            Face.embedding.is_not(None),
+            Face.id.not_in(_declined(person_id)),
+            *_TO_LABEL,
+        )
     ).all()
     if not rows:
         return []
@@ -491,6 +539,145 @@ def suggestions(
         )
         for c, sim in chosen
     ]
+
+
+@router.post(
+    "/people/{person_id}/suggestions/{cluster_id}/answer",
+    responses={
+        404: {"description": "No such person or card"},
+        409: {"description": "A face picked isn't on the card to label"},
+    },
+)
+def answer_suggestion(
+    session: DbSession,
+    person_id: int,
+    cluster_id: int,
+    body: AnswerSuggestion,
+    actor: Actor,
+    clock: AppClock,
+) -> SuggestionAnswered:
+    """Answer "Is this also NAME?" about a card. Yes names all of its faces still to
+    label; no records each of them as not the person, and takes the person off any
+    recognition gave them; some names the faces picked and records the rest as not
+    the person. Returns the faces named and declined, for Undo."""
+    with session.begin():
+        person = _named(session, person_id)
+        cluster = _card(session, cluster_id)
+        open_faces = list(
+            session.scalars(
+                sa.select(Face).where(Face.cluster_id == cluster.id, *_TO_LABEL).order_by(Face.id)
+            )
+        )
+        guessed: list[Face] = []
+        if body.answer == SuggestionAnswer.YES:
+            naming, declining = open_faces, []
+        elif body.answer == SuggestionAnswer.SOME:
+            picked = set(body.face_ids)
+            if not picked or not picked <= {f.id for f in open_faces}:
+                raise HTTPException(409, "Pick faces of the card still to label")
+            naming = [f for f in open_faces if f.id in picked]
+            declining = [f for f in open_faces if f.id not in picked]
+        else:
+            naming, declining = [], open_faces
+            guessed = list(
+                session.scalars(
+                    sa.select(Face).where(
+                        Face.cluster_id == cluster.id,
+                        Face.person_id == person.id,
+                        Face.assigned_by == FaceAssignment.RECOGNITION,
+                    )
+                )
+            )
+            for face in guessed:
+                face.person_id = face.assigned_by = face.actor = None
+            declining = declining + guessed
+        how = (
+            FaceAssignment.CLUSTER if body.answer == SuggestionAnswer.YES else FaceAssignment.MANUAL
+        )
+        for face in naming:
+            face.person_id, face.assigned_by, face.actor = person.id, how, actor
+            face.candidate_person_id = face.candidate_similarity = None
+        if body.answer == SuggestionAnswer.YES:
+            cluster.person_id = person.id
+        session.add_all(
+            FaceConfirmation(
+                face_id=face.id,
+                person_id=person.id,
+                answer=ConfirmAnswer.NO,
+                actor=actor,
+                decided_at=clock(),
+            )
+            for face in declining
+        )
+        session.flush()
+        assert person.name is not None
+        unnamed = {f.item_id: {person.name} for f in guessed}
+        changed = {f.item_id for f in naming} | set(unnamed)
+        if changed:
+            queue_people_writes(
+                session, JobQueue(clock), sorted(changed), dropped=unnamed, actor=actor, now=clock()
+            )
+        recognize_schedule.queue_now(session, JobQueue(clock))
+    logger.info(
+        "%s answered %s about card %d for %s", actor, body.answer.value, cluster_id, person.name
+    )
+    return SuggestionAnswered(named=[f.id for f in naming], declined=[f.id for f in declining])
+
+
+@router.post(
+    "/people/{person_id}/suggestions/{cluster_id}/undo",
+    responses={404: {"description": "No such person or card"}},
+)
+def undo_suggestion(
+    session: DbSession,
+    person_id: int,
+    cluster_id: int,
+    body: UndoSuggestion,
+    actor: Actor,
+    clock: AppClock,
+) -> SuggestionAnswered:
+    """Take back an answer about a card: the faces it named lose the person and stay
+    on the card, and its noes no longer count. Returns what was taken back."""
+    with session.begin():
+        person = _named(session, person_id)
+        cluster = session.get(FaceCluster, cluster_id)  # named, if the answer was yes
+        if cluster is None:
+            raise HTTPException(404, "No such card")
+        named = list(
+            session.scalars(
+                sa.select(Face).where(
+                    Face.id.in_(body.named),
+                    Face.cluster_id == cluster.id,
+                    Face.person_id == person.id,
+                )
+            )
+        )
+        for face in named:
+            face.person_id = face.assigned_by = face.actor = None
+        if cluster.person_id == person.id:
+            cluster.person_id = None
+        noes = list(
+            session.scalars(
+                sa.select(FaceConfirmation).where(
+                    FaceConfirmation.face_id.in_(body.declined),
+                    FaceConfirmation.person_id == person.id,
+                    FaceConfirmation.answer == ConfirmAnswer.NO,
+                    FaceConfirmation.undone_at.is_(None),
+                )
+            )
+        )
+        for no in noes:
+            no.undone_at = clock()
+        session.flush()
+        assert person.name is not None
+        dropped = {f.item_id: {person.name} for f in named}
+        if dropped:
+            queue_people_writes(
+                session, JobQueue(clock), sorted(dropped), dropped=dropped, actor=actor, now=clock()
+            )
+        recognize_schedule.queue_now(session, JobQueue(clock))
+    logger.info("%s took back an answer about card %d for %s", actor, cluster_id, person.name)
+    return SuggestionAnswered(named=[f.id for f in named], declined=[n.face_id for n in noes])
 
 
 @router.post(
