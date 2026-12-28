@@ -114,7 +114,12 @@ def _writes(engine: Engine) -> list[MetadataWrite]:
 
 def test_a_person_and_their_faces(client: TestClient, migrated: Engine) -> None:
     ada, faces = _named(migrated, "Ada", 3)
-    assert client.get(f"/api/people/{ada}").json() == {"id": ada, "name": "Ada", "face_count": 3}
+    assert client.get(f"/api/people/{ada}").json() == {
+        "id": ada,
+        "name": "Ada",
+        "face_count": 3,
+        "recognised": True,
+    }
     assert sorted(client.get(f"/api/people/{ada}/faces").json()) == faces
     assert client.get("/api/people/999").status_code == 404
 

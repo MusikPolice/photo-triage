@@ -180,7 +180,9 @@ def test_naming_a_card_gives_it_and_its_faces_the_person(
     other, _ = _card(migrated, 2)
     again = client.post(f"/api/faces/clusters/{other}/name", json={"name": "tony"}).json()
     assert again["person_id"] == person.id
-    assert client.get("/api/people").json() == [{"id": person.id, "name": "Tony", "face_count": 5}]
+    assert client.get("/api/people").json() == [
+        {"id": person.id, "name": "Tony", "face_count": 5, "recognised": True}
+    ]
 
 
 def test_people_are_listed_by_name_for_autocomplete(client: TestClient, migrated: Engine) -> None:
