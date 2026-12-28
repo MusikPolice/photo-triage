@@ -715,8 +715,11 @@ export interface paths {
     /**
      * Suggestions
      * @description The cards most likely to be the person too ("Is this also NAME?"), nearest
-     *     first: those with a face at least `FACE_MATCH_BORDERLINE` alike to one of
-     *     theirs, by cosine similarity. Faces answered no for them don't count.
+     *     first: those at least `FACE_MATCH_BORDERLINE` alike to them, each face by its
+     *     cosine similarity to the nearest of theirs and the card by the
+     *     `SUGGESTION_QUANTILE` of its faces'. A card whose faces aren't alike enough to
+     *     each other (`face_clusters.COHESION`) isn't asked about. Faces answered no for
+     *     them don't count.
      */
     get: operations["suggestions_api_people__person_id__suggestions_get"];
     put?: never;
