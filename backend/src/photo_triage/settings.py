@@ -205,8 +205,10 @@ class Settings(BaseSettings):
 
     face_min_size: Annotated[int, Field(ge=1)] = 80
     """The shorter side of the smallest face kept, in the picture's pixels (plan
-    §6.9). Calibrated on the real library (#211): about 45% of faces under 80 px were
-    too unclear to tell who it was, at any size from 20 px up, against 3% above."""
+    §6.9). Calibrated on the real library (#211): 72% of faces of 60 to 80 px were too
+    unclear to tell who it was, 42 to 49% from 80 to 120 px, 11% from 160 px up.
+    Clarity improves gradually, so 80 trades clear faces against unclear ones; at 120,
+    10% of the faces kept would go, with little gain in recognition."""
 
     face_detection_threshold: Annotated[float, Field(ge=0, le=1)] = 0.6
     """The detector score below which a face is dropped (plan §6.9). Calibrated on
@@ -219,13 +221,14 @@ class Settings(BaseSettings):
     face_match_threshold: Annotated[float, Field(ge=0, le=1)] = 0.4
     """The cosine similarity to a labelled person's nearest faces at which an
     unassigned face is given that person by recognition (plan §6.9 step 4).
-    Calibrated on the real library (#211): 3 of 300 faces from 0.4 up went to the
-    wrong person, 17% from 0.35 to 0.4."""
+    Calibrated on the real library (#211), with 57 people named: 6 of 104 faces from
+    0.4 to 0.5 went to the wrong person and none from 0.5 up, 16% from 0.35 to 0.4
+    (leaving out a cat, which recognition can't match)."""
     face_match_borderline: Annotated[float, Field(ge=0, le=1)] = 0.3
     """The bottom of the borderline band: a face this alike to someone, but under
     `FACE_MATCH_THRESHOLD`, goes to the confirmation queue instead. At most the
     threshold. Calibrated on the real library (#211): from 0.3 the queue's guesses
-    are right at least 65% of the time, from 0.25 to 0.3 only 38%."""
+    are right about 75% of the time, from 0.25 to 0.3 only 25 to 38%."""
 
     trash_retention_days: Annotated[int, Field(ge=1)] = 30
     """Days a trashed file stays in the trash before it's purged (plan §6.8)."""
