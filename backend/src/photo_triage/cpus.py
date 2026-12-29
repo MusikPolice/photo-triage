@@ -10,7 +10,7 @@ import math
 import os
 from pathlib import Path
 
-from threadpoolctl import threadpool_limits
+from threadpoolctl import threadpool_limits  # pyright: ignore[reportMissingTypeStubs]
 
 CPU_MAX = Path("/sys/fs/cgroup/cpu.max")
 """cgroup v2's CPU cap: "QUOTA PERIOD" in microseconds, or "max PERIOD" for none."""
