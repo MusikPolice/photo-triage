@@ -31,6 +31,7 @@ test.beforeEach(async ({ request }) => {
 
 test("naming a group lists the person, and naming another after them joins them", async ({
   page,
+  request,
 }, info) => {
   const person = `Tester ${info.project.name}`;
   await openPeople(page);
@@ -50,11 +51,21 @@ test("naming a group lists the person, and naming another after them joins them"
   await expect(named.getByRole("listitem").filter({ hasText: person })).toContainText("1 face");
 
   // The same name, in other case, joins them: the page says so before naming.
+  // Naming queues recognition, which may give them a face just like theirs and
+  // take its group off the page (the specs share the stack, so which group is
+  // named first varies). So wait for it, and read their count (#254).
+  await waitUntilProcessed(request);
+  await page.reload();
+  await expect(page.getByText(/groups? of faces to name/)).toBeVisible();
   const next = groups(page, 1).first();
   await next.getByRole("combobox").fill(person.toUpperCase());
-  await expect(next.getByText(`Adds them to ${person} (1 face).`)).toBeVisible();
+  const hint = next.getByText(new RegExp(`^Adds them to ${person} \\((\\d+) faces?\\)\\.$`));
+  await expect(hint).toBeVisible();
+  const had = Number(/\((\d+) face/.exec((await hint.textContent()) ?? "")?.[1]);
   await next.getByRole("button", { name: "Name", exact: true }).click();
-  await expect(named.getByRole("listitem").filter({ hasText: person })).toContainText("2 faces");
+  await expect(named.getByRole("listitem").filter({ hasText: person })).toContainText(
+    `${String(had + 1)} faces`,
+  );
 });
 
 test("merging two groups makes one, and a face split out makes its own", async ({ page }) => {
@@ -237,6 +248,7 @@ test("a bar pinned to the window merges groups picked far apart, and Clear unpic
   expect(await page.getByRole("checkbox", { checked: true }).count()).toBe(0);
 
   const before = await groupsLeft(page);
+  const crop = await singles.first().locator("img").getAttribute("src");
   await singles.first().getByRole("checkbox").check();
   await last.scrollIntoViewIfNeeded();
   await last.getByRole("checkbox").check();
@@ -247,4 +259,14 @@ test("a bar pinned to the window merges groups picked far apart, and Clear unpic
   ).toBeVisible();
   await expect.poll(() => groupsLeft(page)).toBe(before - 1);
   await expect(bar).toBeHidden();
+
+  // Split them apart again: the specs after this one share the stack, and need
+  // its groups of one face (#254).
+  const pair = groups(page, 2).filter({ has: page.locator(`img[src="${String(crop)}"]`) });
+  await pair
+    .getByRole("button", { name: /^Face / })
+    .first()
+    .click();
+  await pair.getByRole("button", { name: "Split out" }).click();
+  await expect.poll(() => groupsLeft(page)).toBe(before);
 });
