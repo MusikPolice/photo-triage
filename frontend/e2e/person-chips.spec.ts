@@ -6,6 +6,18 @@ import { expect, test, type APIRequestContext, type Page } from "@playwright/tes
 import type { ClusterPage } from "../src/lib/people";
 import { highlightedIds, mapState, pagePosition, waitUntilProcessed } from "./stack";
 
+/** The items of the person named `name`, sorted. */
+async function itemsOf(request: APIRequestContext, name: string): Promise<number[]> {
+  const people = (await (await request.get("/api/people")).json()) as {
+    id: number;
+    name: string;
+  }[];
+  const person = people.find((p) => p.name === name);
+  if (person === undefined) return [];
+  const items = await request.get(`/api/people/items?ids=${String(person.id)}`);
+  return ((await items.json()) as { item_ids: number[] }).item_ids.sort();
+}
+
 /** Name a group of one face, and return the person's items. */
 async function namePerson(request: APIRequestContext, name: string): Promise<number[]> {
   const page = (await (
@@ -41,9 +53,16 @@ test("choosing a person's chip lights just their items, and removing it lights a
 
   const chip = page.getByRole("button", { name: `Remove ${name}` });
   await expect(chip).toBeVisible();
+  // Recognition may give them another item after naming (a face just like theirs
+  // elsewhere, depending on which group was left to name first), so their items
+  // are read again while waiting (#254).
   await expect
-    .poll(async () => [...(await highlightedIds(page))].sort())
-    .toEqual([...items].sort());
+    .poll(async () => {
+      const theirs = await itemsOf(request, name);
+      const lit = [...(await highlightedIds(page))].sort();
+      return lit.length > 0 && JSON.stringify(lit) === JSON.stringify(theirs);
+    })
+    .toBe(true);
 
   await chip.click();
   await expect(chip).toBeHidden();

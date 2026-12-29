@@ -18,6 +18,22 @@ test.beforeEach(async ({ request }) => {
   await waitUntilProcessed(request);
 });
 
+/** The people these tests name, by the start of their names. */
+const NAMED_HERE = /^(Suggested|Waited|Alone) /;
+
+// Un-name them again: the specs share the stack's few groups of one face, and the
+// phone run comes after the desktop one (#254).
+test.afterEach(async ({ request }) => {
+  const people = (await (await request.get("/api/people")).json()) as {
+    id: number;
+    name: string;
+  }[];
+  for (const person of people.filter((p) => NAMED_HERE.test(p.name))) {
+    const unnamed = await request.post(`/api/people/${String(person.id)}/unname`);
+    expect(unnamed.ok()).toBe(true);
+  }
+});
+
 test("naming a card asks about others in a modal, which can be answered, undone and stopped", async ({
   page,
   request,
