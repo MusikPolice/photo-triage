@@ -2,11 +2,9 @@
 
 import threading
 
+from photo_triage import cpus
 from photo_triage.ml import ClipEmbedder, FakeClip, OnnxClip
 from photo_triage.settings import Settings
-
-API_THREADS = 1
-"""ONNX Runtime's threads for a query: the app has one CPU (plan §6.11)."""
 
 
 class TextEncoder:
@@ -26,5 +24,9 @@ class TextEncoder:
                 if settings.worker_fake_clip:
                     self._embedder = FakeClip(settings.clip_model)
                 else:
-                    self._embedder = OnnxClip(settings.models_dir, settings.clip_model, API_THREADS)
+                    self._embedder = OnnxClip(
+                        settings.models_dir,
+                        settings.clip_model,
+                        settings.app_threads or cpus.default_threads(),
+                    )
             return self._embedder

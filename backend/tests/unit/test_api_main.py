@@ -8,6 +8,7 @@ import pytest
 import uvicorn
 from fastapi import FastAPI
 
+from photo_triage import cpus
 from photo_triage import settings as settings_module
 from photo_triage.api import __main__ as api_main
 from photo_triage.api.__main__ import SHUTDOWN_TIMEOUT_S, main, serve
@@ -114,6 +115,26 @@ def test_serve_logs_to_the_file_and_says_what_it_runs_with() -> None:
         handler.flush()
     text = Path("data/logs/api.log").read_text()
     assert "INFO photo_triage.api API starting: PHOTO_DIR=/photos " in text
+
+
+@pytest.fixture(autouse=True)
+def blas_limits(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """`serve` limits this process's BLAS threads; the tests record it instead."""
+    limits: list[int] = []
+    monkeypatch.setattr(cpus, "limit_blas", limits.append)
+    return limits
+
+
+@pytest.mark.usefixtures("required_env")
+def test_serve_runs_blas_on_app_threads(
+    monkeypatch: pytest.MonkeyPatch, blas_limits: list[int]
+) -> None:
+    monkeypatch.setenv("APP_THREADS", "3")
+    serve()
+    monkeypatch.delenv("APP_THREADS")
+    monkeypatch.setattr(cpus, "default_threads", lambda: 5)
+    serve()
+    assert blas_limits == [3, 5]
 
 
 @pytest.mark.usefixtures("required_env")

@@ -9,7 +9,7 @@ from pathlib import Path
 import uvicorn
 from fastapi import FastAPI
 
-from photo_triage import logs
+from photo_triage import cpus, logs
 from photo_triage.api.app import FRONTEND_DIR, create_app
 from photo_triage.db.migrate import SchemaError, check_schema
 from photo_triage.settings import (
@@ -79,6 +79,9 @@ def serve(frontend_dir: Path = FRONTEND_DIR) -> FastAPI:
     settings = load_settings()
     logs.configure(settings, "api")
     logger.info("API starting: %s", settings.summary())
+    threads = settings.app_threads or cpus.default_threads()
+    cpus.limit_blas(threads)
+    logger.info("Using %d thread(s) for BLAS and ONNX", threads)
     for warning in (trash_filesystem_warning(settings), photo_dir_warning(settings)):
         if warning is not None:
             logger.warning(warning)
