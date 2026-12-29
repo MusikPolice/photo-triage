@@ -14,6 +14,8 @@
     getClusters,
     getPeople,
     getSuggestions,
+    noneAlike,
+    SuggestionSearches,
     ignoreCluster,
     mergeClusters,
     nearestName,
@@ -67,17 +69,31 @@
   /** Cards with an action in flight. */
   let busy = $state.raw<ReadonlySet<number>>(new Set());
   /** After naming: the person, and the cards that may be them too, asked about in
-   * a modal ("Is this also NAME?"). */
-  let asking = $state.raw<{ personId: number; name: string; suggestions: Suggestion[] } | null>(
-    null,
-  );
+   * a modal ("Is this also NAME?"). The modal opens at once and blocks the page while
+   * they're looked for (`suggestions` null), so the answer can't arrive after moving
+   * on to another card (#249). */
+  let asking = $state.raw<{
+    personId: number;
+    name: string;
+    suggestions: Suggestion[] | null;
+  } | null>(null);
+  const searches = new SuggestionSearches();
 
   async function askAbout(personId: number, name: string): Promise<void> {
+    const search = searches.start();
+    asking = { personId, name, suggestions: null };
+    let found: Suggestion[];
     try {
-      const found = await getSuggestions(personId);
-      asking = found.length > 0 ? { personId, name, suggestions: found } : null;
+      found = await getSuggestions(personId);
     } catch {
-      asking = null; // suggestions are a help, not a step
+      found = []; // suggestions are a help, not a step
+    }
+    if (!searches.isCurrent(search)) return; // skipped, or another card named since
+    if (found.length > 0) {
+      asking = { personId, name, suggestions: found };
+    } else {
+      asking = null;
+      message = `${message ?? ""} ${noneAlike(name)}`.trim();
     }
   }
 
@@ -104,6 +120,7 @@
   }
 
   async function onAsked(summary: string): Promise<void> {
+    searches.stop();
     asking = null;
     if (summary !== "") message = `${message ?? ""} ${summary}`.trim();
     try {
