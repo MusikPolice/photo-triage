@@ -244,6 +244,7 @@
     align-items: center;
     justify-content: center;
     aspect-ratio: 4 / 3;
+    max-height: 60dvh; /* the actions stay in view on a wide window (#250) */
     overflow: hidden;
     border-radius: 0.25rem;
     background: #0b0c0d;

@@ -331,9 +331,11 @@
     font-weight: 600;
   }
 
+  /* Thumb-sized on a phone, but not a pair of 900 px bars on a wide window (#250). */
   .actions {
     display: flex;
     gap: 0.75rem;
+    max-width: 40rem;
   }
 
   button {
