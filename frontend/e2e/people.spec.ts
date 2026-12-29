@@ -206,3 +206,45 @@ test("Don't recognise is turned on in a person's view, and stays on", async ({ p
     page.getByRole("status").filter({ hasText: `Recognition will look for ${person} again.` }),
   ).toBeVisible();
 });
+
+test("on a wide window the groups fill its width", async ({ page }, info) => {
+  test.skip(info.project.name === "phone", "the width is a desktop's");
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await openPeople(page);
+  const columns = await page
+    .locator("ul.cards")
+    .evaluate((list) => getComputedStyle(list).gridTemplateColumns.split(" ").length);
+  expect(columns).toBeGreaterThanOrEqual(5);
+});
+
+test("a bar pinned to the window merges groups picked far apart, and Clear unpicks them", async ({
+  page,
+}) => {
+  await openPeople(page);
+  const bar = page.getByRole("group", { name: "Groups picked to merge" });
+  await expect(bar).toBeHidden();
+  const singles = groups(page, 1);
+
+  await singles.first().getByRole("checkbox").check();
+  await expect(bar).toContainText("1 selected");
+  await expect(bar.getByRole("button", { name: "Merge selected" })).toBeDisabled();
+  const last = singles.last();
+  await last.scrollIntoViewIfNeeded();
+  await last.getByRole("checkbox").check();
+  await expect(bar).toBeInViewport();
+  await bar.getByRole("button", { name: "Clear" }).click();
+  await expect(bar).toBeHidden();
+  expect(await page.getByRole("checkbox", { checked: true }).count()).toBe(0);
+
+  const before = await groupsLeft(page);
+  await singles.first().getByRole("checkbox").check();
+  await last.scrollIntoViewIfNeeded();
+  await last.getByRole("checkbox").check();
+  await expect(bar).toBeInViewport();
+  await bar.getByRole("button", { name: "Merge 2 selected" }).click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Merged 2 cards: 2 faces." }),
+  ).toBeVisible();
+  await expect.poll(() => groupsLeft(page)).toBe(before - 1);
+  await expect(bar).toBeHidden();
+});

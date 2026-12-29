@@ -4,6 +4,8 @@ import { parseArgs } from "node:util";
 
 export const VIEWPORTS = {
   desktop: { viewport: { width: 1280, height: 800 } },
+  // A big desktop monitor, for layouts that use the full width (#250). Only on request.
+  wide: { viewport: { width: 1920, height: 1080 } },
   // A phone at 390 px, as Chromium emulates one: touch, mobile layout, 2x pixels.
   phone: {
     viewport: { width: 390, height: 844 },
@@ -29,8 +31,9 @@ scratch stack for this shot alone and stops it afterwards.
   --wait-after SELECTOR
                        wait for an element after the clicks, for a state a
                        click brings about (e.g. "Scan now", then done)
-  --viewport desktop|phone
-                       just one of the two
+  --viewport desktop|phone|wide
+                       just one: desktop (1280 px), phone (390 px) or wide
+                       (1920 px, never taken unless asked for)
   --scheme light|dark  the colour scheme the page sees (default: light)
   --name NAME          file name stem (default: from PATH, e.g. "activity")
   --base URL           a server that's already running, e.g. your \`just dev\`
@@ -96,10 +99,10 @@ export function parseShotArgs(argv: string[]): ShotOptions {
 
   let viewports: Viewport[] = ["desktop", "phone"];
   if (values.viewport !== undefined) {
-    if (values.viewport !== "desktop" && values.viewport !== "phone") {
-      throw new UsageError(`--viewport is desktop or phone, not ${values.viewport}`);
+    if (!Object.hasOwn(VIEWPORTS, values.viewport)) {
+      throw new UsageError(`--viewport is desktop, phone or wide, not ${values.viewport}`);
     }
-    viewports = [values.viewport];
+    viewports = [values.viewport as Viewport];
   }
 
   const scheme = values.scheme ?? "light";

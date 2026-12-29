@@ -320,14 +320,8 @@
     <section aria-labelledby="to-name">
       <div class="toolbar">
         <h2 id="to-name">To name</h2>
-        {#if cards.length > 1}
-          <button
-            type="button"
-            disabled={chosen.size < 2 || busy.size > 0}
-            onclick={() => merge([...chosen])}
-          >
-            Merge {chosen.size >= 2 ? `${String(chosen.size)} selected` : "selected"}
-          </button>
+        {#if cards.length > 1 && chosen.size === 0}
+          <span class="muted hint-merge">Tick two or more groups to merge them.</span>
         {/if}
       </div>
 
@@ -475,6 +469,28 @@
             </li>
           {/each}
         </ul>
+        {#if chosen.size > 0}
+          <!-- Pinned to the bottom of the window while picking, so groups far apart can
+               be merged (#250). -->
+          <div class="merge-bar" role="group" aria-label="Groups picked to merge">
+            <span>{String(chosen.size)} selected</span>
+            <button
+              type="button"
+              class="yes"
+              disabled={chosen.size < 2 || busy.size > 0}
+              onclick={() => merge([...chosen])}
+            >
+              Merge {chosen.size >= 2 ? `${String(chosen.size)} selected` : "selected"}
+            </button>
+            <button
+              type="button"
+              class="quiet"
+              onclick={() => {
+                chosen = new Set();
+              }}>Clear</button
+            >
+          </div>
+        {/if}
 
         {#if cards.length < total}
           <button type="button" class="more" disabled={loadingMore} onclick={() => load(true)}>
@@ -595,6 +611,40 @@
     justify-content: space-between;
     gap: 0.5rem 1rem;
     margin-bottom: 0.75rem;
+  }
+
+  .hint-merge {
+    font-size: 0.875rem;
+  }
+
+  .merge-bar {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 1rem;
+    margin-top: 0.75rem;
+    padding: 0.625rem 0.875rem;
+    border: 1px solid var(--border);
+    border-radius: 0.5rem;
+    background: var(--header-bg);
+    box-shadow: 0 -0.25rem 1rem rgb(0 0 0 / 12%);
+    font-weight: 600;
+  }
+
+  .merge-bar button {
+    background: var(--bg);
+    font-weight: normal;
+  }
+
+  .merge-bar button.yes {
+    border-color: var(--map-dot);
+  }
+
+  .merge-bar button.quiet {
+    background: none;
   }
 
   .cards {

@@ -175,8 +175,10 @@
     border-color: var(--fg);
   }
 
+  /* Columns of writes on a wide window (#250). */
   .writes {
     display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 36rem), 1fr));
     gap: 0.75rem;
     margin: 0;
     padding: 0;

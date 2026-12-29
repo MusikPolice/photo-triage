@@ -168,9 +168,14 @@
     text-underline-offset: 0.25em;
   }
 
+  /* Every page uses the window's full width; grids add columns as it widens (#250).
+   * Prose keeps a readable line length instead. */
   main {
-    max-width: 48rem;
     padding: 1rem;
+  }
+
+  main :global(p) {
+    max-width: 48rem;
   }
 
   /* The map fills the screen under the header. */

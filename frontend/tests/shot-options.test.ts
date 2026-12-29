@@ -57,7 +57,8 @@ describe("parseShotArgs", () => {
     [[], "Give the page's path"],
     [["activity"], 'starts with "/"'],
     [["/a", "/b"], "Only one path"],
-    [["/a", "--viewport", "tablet"], "desktop or phone"],
+    [["/a", "--viewport", "tablet"], "desktop, phone or wide"],
+    [["/a", "--viewport", "toString"], "desktop, phone or wide"],
     [["/a", "--noop", "0"], "number of jobs"],
     [["/a", "--noop", "lots"], "number of jobs"],
     [["/a", "--base", "localhost:5173"], "is a URL"],
@@ -79,6 +80,11 @@ describe("file names", () => {
     ["/a b", "a_b"],
   ])("names %s %s", (path, name) => {
     expect(nameFromPath(path)).toBe(name);
+  });
+
+  it("takes a wide shot only when asked", () => {
+    expect(parseShotArgs(["/people", "--viewport", "wide"]).viewports).toEqual(["wide"]);
+    expect(fileName("people", "wide")).toBe("people-wide.png");
   });
 
   it("adds the viewport", () => {
