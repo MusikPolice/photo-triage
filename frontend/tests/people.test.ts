@@ -14,6 +14,8 @@ import {
   suggestionKey,
   undoSuggestion,
   nearestName,
+  noneAlike,
+  SuggestionSearches,
   personFromSearch,
   personHref,
   selectedOn,
@@ -276,5 +278,27 @@ describe("a lasso assignment's summary", () => {
     ).toBe(
       "Assigned Ada to 3 items. 3 skipped: no face to name (2), 2 faces to name, not one (1).",
     );
+  });
+});
+
+describe("waiting for suggestions (#249)", () => {
+  it("answers only the latest search", () => {
+    const searches = new SuggestionSearches();
+    const first = searches.start();
+    expect(searches.isCurrent(first)).toBe(true);
+    const second = searches.start();
+    expect(searches.isCurrent(first)).toBe(false);
+    expect(searches.isCurrent(second)).toBe(true);
+  });
+
+  it("leaves a search answered after Skip unused", () => {
+    const searches = new SuggestionSearches();
+    const search = searches.start();
+    searches.stop();
+    expect(searches.isCurrent(search)).toBe(false);
+  });
+
+  it("says when no other card looks like them", () => {
+    expect(noneAlike("Ada")).toBe("No other cards look like Ada.");
   });
 });

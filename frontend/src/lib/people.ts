@@ -137,6 +137,33 @@ export function getSuggestions(
   return getJson<Suggestion[]>(`/people/${String(personId)}/suggestions`, fetchFn);
 }
 
+/** Which search for "Is this also NAME?" is the one being waited for: a search is
+ * answered only if nothing started another or stopped waiting since (#249). Skip
+ * while the modal is looking, or naming someone else, leaves a late answer unused. */
+export class SuggestionSearches {
+  #latest = 0;
+
+  /** A new search; earlier ones are no longer waited for. */
+  start(): number {
+    this.#latest += 1;
+    return this.#latest;
+  }
+
+  /** Stop waiting for any search. */
+  stop(): void {
+    this.#latest += 1;
+  }
+
+  isCurrent(search: number): boolean {
+    return search === this.#latest;
+  }
+}
+
+/** The page's message when the search finds no other card. */
+export function noneAlike(name: string): string {
+  return `No other cards look like ${name}.`;
+}
+
 /** Rename the person; a name someone else has merges them into that person. */
 export function renamePerson(
   personId: number,

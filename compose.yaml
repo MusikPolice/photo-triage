@@ -84,8 +84,9 @@ services:
       timeout: 5s
       start_period: 30s
       start_interval: 1s
-    # Caps (plan §6.11), so the media server's other services keep running.
-    cpus: 1
+    # Caps (plan §6.11). No CPU cap unless APP_CPUS sets one (0 is none): the API's
+    # threads follow the cap, or with none use every core but one (APP_THREADS).
+    cpus: ${APP_CPUS:-0}
     mem_limit: 1g
 
   # A single worker (plan §6.11). A second one, e.g. `docker compose run worker`,

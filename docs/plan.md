@@ -268,7 +268,7 @@ metadata writes (high priority, small)
 ```
 
 - **Priority order:** metadata writes > walk > metadata reads > scan > video frames, thumbnails, layout re-fit and atlases > CLIP > quality > faces > duplicate grouping > LLM tagging. So the map and search become usable first, and tagging trickles in behind. Metadata reads come before the scans still to do, so on a first pass each item's capture date is read soon after its scan, not after the last one. Layout and atlases run ahead of CLIP so the map grows during a backfill; they're queued only when due (§6.4), so they take little from it.
-- **Resource limits:** CPU/memory caps via Compose (`cpus:`, `mem_limit:`); `WORKER_THREADS` for ONNX/BLAS. The worker sets the OpenMP, BLAS and numba thread variables from it at startup, but ONNX Runtime ignores those: every ONNX Runtime session must be created with `intra_op_num_threads=WORKER_THREADS`.
+- **Resource limits:** CPU/memory caps via Compose (`cpus:`, `mem_limit:`); `WORKER_THREADS` for ONNX/BLAS. The app has no CPU cap unless `APP_CPUS` sets one, and its threads (`APP_THREADS`) default to what the cap allows, read from the container's cgroup, or with no cap to every core but one, left for the media server (#249). A thread count above the container's cap makes BLAS far slower, not faster: the kernel keeps pausing the extra threads. The worker sets the OpenMP, BLAS and numba thread variables from it at startup, but ONNX Runtime ignores those: every ONNX Runtime session must be created with `intra_op_num_threads=WORKER_THREADS`.
 - **Quiet hours:** optional `WORKER_QUIET_HOURS` lists the times when the household is using the host, in its local time (`TZ`), e.g. `Mon-Fri 17:00-02:00; Sat-Sun 07:00-02:00`. Each period names the days it starts on, and one whose end is at or before its start ends the next day. The whole worker stays idle during them, and a job already running finishes. Unset means it always runs.
 - **Pause / resume** from the UI or the command line, globally or per stage. A pause is stored in `worker_controls`, so it survives a restart, and a job already running finishes.
 - **Resumable:** job state is durable; the worker picks up where it left off after restart. Failed jobs retry with backoff, then park in an error list. A run cut short by the worker dying counts as a failed attempt, so a job that keeps killing the worker (e.g. running it out of memory) ends up parked rather than retried forever.
@@ -426,6 +426,8 @@ Environment variables, documented in `.env.example`:
 | `WORKER_QUIET_HOURS` | *(unset = always run)* | When the whole worker stays idle, in `TZ`, e.g. `Mon-Fri 17:00-02:00; Sat-Sun 07:00-02:00` (§6.11) |
 | `TZ` | `UTC` | The household's timezone (IANA name, e.g. `America/Toronto`), for quiet hours, and for capture times taken from an mtime or a video's UTC `CreateDate` (§6.1). Timestamps and logs stay UTC |
 | `WORKER_THREADS` | `4` | Threads for ONNX/BLAS inference |
+| `APP_THREADS` | *(unset = the CPU cap, or every core but one)* | Threads for ONNX/BLAS in the API, as for a face search or a text query (§6.11) |
+| `APP_CPUS` | `0` *(no cap)* | The app container's CPU cap, in Compose (§6.11) |
 | `OLLAMA_MODEL` | `moondream` | Vision model for tagging |
 | `CLIP_MODEL` | `ViT-B-32` | CLIP model |
 | `MODELS_DIR` | `~/.cache/photo-triage/models` | Model weights: CLIP's ONNX export, InsightFace's and the aesthetic predictor's (in Docker: `/models`, bind-mounted read-only from a host folder) |

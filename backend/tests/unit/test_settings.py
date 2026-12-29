@@ -32,6 +32,7 @@ PUBLIC_SETTINGS = {
     "log_level",
     "auth_mode",
     "worker_threads",
+    "app_threads",
     "models_dir",
     "clip_model",
     "scan_schedule",

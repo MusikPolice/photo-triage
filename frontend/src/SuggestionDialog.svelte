@@ -5,7 +5,9 @@
    * aren't them; "Some of them" names the faces picked and remembers the rest as
    * not them, for a card that's partly them; Skip moves on and records nothing.
    * Undo takes back the last answer. On a desktop, y, n, s and u do the same, and
-   * Escape stops asking. */
+   * Escape stops asking. It opens as soon as the card is named, while the cards are
+   * still being looked for (`suggestions` null), so nothing else on the page can be
+   * used until it's answered or skipped (#249). */
   import {
     answerSuggestion,
     cropUrl,
@@ -23,7 +25,8 @@
   interface Props {
     personId: number;
     name: string;
-    suggestions: readonly Suggestion[];
+    /** Null while they're being looked for. */
+    suggestions: readonly Suggestion[] | null;
     /** An answer changed the card: what's left of it to name, or null if none is. */
     onCard: (cardId: number, left: ClusterCard | null) => void;
     /** An answer was taken back: the card as it was before. */
@@ -44,7 +47,8 @@
   let given = $state.raw<{ at: number; answer: SuggestionAnswer; done: SuggestionAnswered }[]>([]);
   let named = $state(0);
 
-  const asking = $derived(suggestions[at] ?? null);
+  const looking = $derived(suggestions === null);
+  const asking = $derived(suggestions?.[at] ?? null);
 
   $effect(() => {
     if (dialog === null || dialog.open) return;
@@ -82,7 +86,9 @@
   }
 
   function next(): void {
-    if (at + 1 >= suggestions.length) {
+    if (suggestions === null) {
+      stop();
+    } else if (at + 1 >= suggestions.length) {
       at = suggestions.length;
       onClose(summary());
     } else {
@@ -123,7 +129,7 @@
     busy = true;
     failure = null;
     try {
-      const card = suggestions[last.at]?.card;
+      const card = suggestions?.[last.at]?.card;
       if (card === undefined) return;
       await undoSuggestion(personId, card.id, last.done);
       given = given.slice(0, -1);
@@ -153,7 +159,9 @@
     });
     if (action === null) return;
     event.preventDefault();
-    if (action === "undo") void undo();
+    if (looking) {
+      if (action === "skip") stop();
+    } else if (action === "undo") void undo();
     else if (action === "skip") {
       if (!busy) next();
     } else if (!picking) void answer(action);
@@ -176,12 +184,24 @@
     stop();
   }}
 >
-  {#if asking !== null}
+  {#if looking}
+    <div class="head">
+      <h2 id="suggest-title">Looking for more of {name}…</h2>
+    </div>
+    <p class="looking muted" role="status">
+      <span class="spinner" aria-hidden="true"></span>
+      Checking the other groups for faces like {name}'s.
+    </p>
+    <div class="answers">
+      <button type="button" onclick={stop}>Skip<span class="key" aria-hidden="true">s</span></button
+      >
+    </div>
+  {:else if asking !== null}
     <div class="head">
       <h2 id="suggest-title">
         {picking ? `Which are ${name}?` : `Is this also ${name}?`}
       </h2>
-      <span class="muted">{String(at + 1)} of {String(suggestions.length)}</span>
+      <span class="muted">{String(at + 1)} of {String(suggestions?.length ?? 0)}</span>
     </div>
     <p class="muted">
       {faceCount(asking.card.size)}{picking ? ". Tap the faces that are them." : ""}
@@ -302,6 +322,35 @@
 
   .failure {
     color: var(--alert);
+  }
+
+  .looking {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    margin: 0.75rem 0 1rem;
+  }
+
+  .spinner {
+    flex: none;
+    width: 1.25rem;
+    height: 1.25rem;
+    border: 2px solid var(--border);
+    border-top-color: var(--map-dot);
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+  }
+
+  @keyframes spin {
+    to {
+      transform: rotate(1turn);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .spinner {
+      animation-duration: 2.4s;
+    }
   }
 
   .faces {

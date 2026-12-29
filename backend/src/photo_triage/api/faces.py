@@ -38,6 +38,7 @@ import datetime as dt
 import logging
 import re
 import unicodedata
+from collections.abc import Iterator
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated
@@ -606,11 +607,13 @@ def suggestions(
     theirs = [
         from_blob(blob)
         for blob in session.scalars(
-            sa.select(Face.embedding).where(
+            sa.select(Face.embedding)
+            .where(
                 Face.person_id == person_id,
                 Face.embedding.is_not(None),
                 Face.rejected_at.is_(None),
             )
+            .order_by(Face.id)
         )
         if blob is not None
     ]
@@ -625,29 +628,25 @@ def suggestions(
             Face.id.not_in(_declined(person_id)),
             *_TO_LABEL,
         )
+        .order_by(Face.cluster_id)
     ).all()
     if not rows:
         return []
     person = np.stack(theirs).astype(np.float32)
-    nearest_by_card: dict[int, list[float]] = {}
-    vectors_by_card: dict[int, list[NDArray[np.float32]]] = {}
-    for start in range(0, len(rows), 1024):
-        block = rows[start : start + 1024]
-        vectors = np.stack([from_blob(r.embedding) for r in block]).astype(np.float32)
-        nearest = (vectors @ person.T).max(axis=1)
-        for row, vector, sim in zip(block, vectors, nearest.tolist(), strict=True):
-            nearest_by_card.setdefault(row.cluster_id, []).append(sim)
-            vectors_by_card.setdefault(row.cluster_id, []).append(vector)
-    scored = {
-        cluster_id: float(np.quantile(sims, SUGGESTION_QUANTILE, method="higher"))
-        for cluster_id, sims in nearest_by_card.items()
-    }
+    vectors = np.stack([from_blob(r.embedding) for r in rows]).astype(np.float32)
+    cards = np.fromiter((r.cluster_id for r in rows), dtype=np.int64, count=len(rows))
+    nearest = np.concatenate(
+        [
+            (vectors[start : start + 1024] @ person.T).max(axis=1)
+            for start in range(0, len(rows), 1024)
+        ]
+    )
     ranked = sorted(
         (
             (sim, cluster_id)
-            for cluster_id, sim in scored.items()
+            for cluster_id, sim, first, count in _card_quantiles(cards, nearest)
             if sim >= settings.face_match_borderline
-            and cohesion(np.stack(vectors_by_card[cluster_id])) >= COHESION
+            and cohesion(vectors[first : first + count]) >= COHESION
         ),
         key=lambda pair: (-pair[0], pair[1]),
     )
@@ -671,6 +670,21 @@ def suggestions(
         )
         for c, sim in chosen
     ]
+
+
+def _card_quantiles(
+    cards: NDArray[np.int64], sims: NDArray[np.float32]
+) -> Iterator[tuple[int, float, int, int]]:
+    """Each card's `SUGGESTION_QUANTILE` of its faces' `sims` (numpy's "higher"
+    method), with where its faces start in the rows and how many there are. `cards`
+    is sorted. All cards at once: one `np.quantile` per card took most of the time
+    for a person with few faces (#249)."""
+    ids, firsts, counts = np.unique(cards, return_index=True, return_counts=True)
+    ordered = sims[np.lexsort((sims, cards))]
+    picks = firsts + np.ceil(SUGGESTION_QUANTILE * (counts - 1)).astype(np.int64)
+    yield from zip(
+        ids.tolist(), ordered[picks].tolist(), firsts.tolist(), counts.tolist(), strict=True
+    )
 
 
 @router.post(

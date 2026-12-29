@@ -4,7 +4,7 @@
  * cards on the page, whose crops load, and answering and undoing go to the real
  * backend. The answers themselves are the integration tests'
  * (`test_suggestion_answers.py`). */
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 import { waitUntilProcessed } from "./stack";
 
@@ -65,4 +65,89 @@ test("naming a card asks about others in a modal, which can be answered, undone 
   await expect
     .poll(async () => Number(((await left.textContent()) ?? "").trim().split(" ")[0]))
     .toBe(before - 1);
+});
+
+/** Answers the suggestions request only once `release` is called, as a slow
+ * search on the real library does (#249). */
+async function heldSuggestions(page: Page, json: unknown): Promise<() => void> {
+  let release = (): void => undefined;
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/api/people/*/suggestions", async (route) => {
+    await released;
+    await route.fulfill({ json });
+  });
+  return release;
+}
+
+async function nameFirstSingle(page: Page, person: string): Promise<void> {
+  const card = page.getByRole("listitem", { name: "Group of 1 face", exact: true }).first();
+  await card.getByRole("combobox").fill(person);
+  await card.getByRole("button", { name: "Name", exact: true }).click();
+}
+
+test("the modal opens at once and blocks the page while it looks for more", async ({
+  page,
+  request,
+}, info) => {
+  const person = `Waited ${info.project.name}`;
+  const page1 = (await (await request.get("/api/faces/clusters")).json()) as { clusters: Card[] };
+  const others = page1.clusters.filter((card) => card.size === 1).slice(1, 3);
+  const release = await heldSuggestions(
+    page,
+    others.map((card, n) => ({ card, similarity: 0.5 - n / 10 })),
+  );
+
+  await page.goto("/");
+  await page.locator("header").getByRole("link", { name: "People" }).click();
+  await expect(page.getByText(/groups? of faces to name/)).toBeVisible();
+  await nameFirstSingle(page, person);
+
+  const looking = page.getByRole("dialog", { name: `Looking for more of ${person}…` });
+  await expect(looking).toBeVisible();
+  await expect(looking.getByRole("status")).toContainText(`faces like ${person}'s`);
+  // Modal: the cards behind it can't be used until it closes.
+  expect(await page.evaluate(() => document.querySelector("dialog:modal") !== null)).toBe(true);
+
+  release();
+  const asking = page.getByRole("dialog", { name: `Is this also ${person}?` });
+  await expect(asking).toBeVisible();
+  await expect(asking.getByText("1 of 2")).toBeVisible();
+  await asking.getByRole("button", { name: "Stop asking" }).click();
+  await expect(asking).toBeHidden();
+});
+
+test("with nothing alike the modal closes and says so; Skip stops waiting", async ({
+  page,
+}, info) => {
+  const person = `Alone ${info.project.name}`;
+  const release = await heldSuggestions(page, []);
+
+  await page.goto("/");
+  await page.locator("header").getByRole("link", { name: "People" }).click();
+  await expect(page.getByText(/groups? of faces to name/)).toBeVisible();
+  await nameFirstSingle(page, person);
+  const looking = page.getByRole("dialog", { name: `Looking for more of ${person}…` });
+  await expect(looking).toBeVisible();
+  release();
+  await expect(looking).toBeHidden();
+  await expect(page.getByText(`No other cards look like ${person}.`)).toBeVisible();
+
+  // Skipped while looking: a late answer doesn't open it again.
+  await page.unroute("**/api/people/*/suggestions");
+  const later = `${person} again`;
+  const releaseLater = await heldSuggestions(page, [
+    { card: { id: 1, size: 1, face_ids: [1] }, similarity: 0.5 },
+  ]);
+  await nameFirstSingle(page, later);
+  const waiting = page.getByRole("dialog", { name: `Looking for more of ${later}…` });
+  await expect(waiting).toBeVisible();
+  await waiting.getByRole("button", { name: /^Skip/ }).click();
+  await expect(waiting).toBeHidden();
+  const answered = page.waitForResponse("**/api/people/*/suggestions");
+  releaseLater();
+  await answered;
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByText(`No other cards look like ${later}.`)).toHaveCount(0);
 });

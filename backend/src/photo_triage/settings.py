@@ -157,6 +157,11 @@ class Settings(BaseSettings):
     worker_threads: Annotated[int, Field(gt=0)] = 4
     """Threads for ONNX and BLAS inference in the worker."""
 
+    app_threads: Annotated[int | None, Field(gt=0)] = None
+    """Threads for BLAS and ONNX in the API, as for a face search or a text query.
+    Unset, all that the container's CPU cap allows (`APP_CPUS` in Compose), or with
+    no cap every core but one (`photo_triage.cpus.default_threads`, #249)."""
+
     models_dir: Path = Field(default_factory=lambda: DEFAULT_MODELS_DIR)
     """The model weights: CLIP's export, InsightFace's and the aesthetic predictor's.
     Where `scripts/bootstrap.sh` puts them by default; `/models` in the container."""
