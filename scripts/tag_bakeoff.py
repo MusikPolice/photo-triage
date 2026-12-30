@@ -256,7 +256,16 @@ def fresh_container() -> OllamaTagger | None:
 
 
 def peak_memory_bytes() -> int:
+    """The container's peak, counting the model file in the page cache, which the
+    kernel can drop under a cap."""
     return int(docker("exec", CONTAINER, "cat", "/sys/fs/cgroup/memory.peak"))
+
+
+def runner_peak_bytes() -> int:
+    """The model runner's peak resident memory (`VmHWM`): what a cap must leave room
+    for."""
+    out = docker("exec", CONTAINER, "sh", "-c", "grep -h VmHWM /proc/[0-9]*/status")
+    return max(int(line.split()[1]) for line in out.splitlines()) * 1024
 
 
 def run_model(model: str, sampled: list[Sampled], found: dict[int, np.ndarray], out: Path) -> dict:
@@ -290,6 +299,7 @@ def run_model(model: str, sampled: list[Sampled], found: dict[int, np.ndarray], 
             file.write_text(json.dumps(result, indent=1))
             print(f"  {model} {n}/{len(left)} {entry['seconds']:.0f} s", flush=True)
         result["peak_memory_bytes"] = max(result.get("peak_memory_bytes", 0), peak_memory_bytes())
+        result["runner_peak_bytes"] = max(result.get("runner_peak_bytes", 0), runner_peak_bytes())
         file.write_text(json.dumps(result, indent=1))
         subprocess.run(["docker", "rm", "-f", CONTAINER], capture_output=True, check=False)
     return result
@@ -299,8 +309,9 @@ def summary(results: list[dict]) -> str:
     lines = [
         f"{len(results[0]['items'])} items, {CPUS} CPUs, Ollama {ollama_image().split(':')[-1]}",
         "",
-        "| Model | Answers | Failures | Load (s) | Median s/item | Items/min | Peak memory |",
-        "|---|---|---|---|---|---|---|",
+        "| Model | Answers | Failures | Load (s) | Median s/item | Items/min | Runner peak "
+        "| Container peak |",
+        "|---|---|---|---|---|---|---|---|",
     ]
     for r in results:
         items = r["items"].values()
@@ -309,9 +320,10 @@ def summary(results: list[dict]) -> str:
         median = statistics.median(seconds)
         per_min = 60 * len(seconds) / sum(seconds)
         peak = r.get("peak_memory_bytes", 0) / 2**30
+        runner = r.get("runner_peak_bytes", 0) / 2**30
         lines.append(
             f"| {r['model']} | {len(seconds) - failures} | {failures} | {r.get('load_s', '?')} "
-            f"| {median:.1f} | {per_min:.1f} | {peak:.1f} GB |"
+            f"| {median:.1f} | {per_min:.1f} | {runner:.1f} GB | {peak:.1f} GB |"
         )
     return "\n".join(lines)
 
