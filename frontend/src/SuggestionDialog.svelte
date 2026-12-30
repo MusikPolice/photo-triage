@@ -7,13 +7,16 @@
    * Undo takes back the last answer. On a desktop, y, n, s and u do the same, and
    * Escape stops asking. It opens as soon as the card is named, while the cards are
    * still being looked for (`suggestions` null), so nothing else on the page can be
-   * used until it's answered or skipped (#249). */
+   * used until it's answered or skipped (#249). A card the worker emptied while the
+   * earlier ones were answered is skipped without asking (#256). */
   import {
     answerSuggestion,
+    changedNote,
     cropUrl,
     faceCount,
-    getClusterFaces,
+    suggestedFaces,
     suggestionKey,
+    suggestionPlace,
     undoSuggestion,
     type ClusterCard,
     type Suggestion,
@@ -46,9 +49,12 @@
   /** The answers given, latest last, for Undo. */
   let given = $state.raw<{ at: number; answer: SuggestionAnswer; done: SuggestionAnswered }[]>([]);
   let named = $state(0);
+  /** The suggestions found to have no faces left, by index. */
+  let changed = $state.raw<ReadonlySet<number>>(new Set());
 
   const looking = $derived(suggestions === null);
   const asking = $derived(suggestions?.[at] ?? null);
+  const place = $derived(suggestionPlace(at, suggestions?.length ?? 0, changed));
 
   $effect(() => {
     if (dialog === null || dialog.open) return;
@@ -63,15 +69,17 @@
     picking = false;
     picked = new Set();
     if (card === undefined) return;
+    const index = at;
     let current = true;
-    getClusterFaces(card.id).then(
-      (ids) => {
-        if (current) faces = ids;
-      },
-      () => {
-        if (current) faces = [...card.face_ids];
-      },
-    );
+    void suggestedFaces(card).then((ids) => {
+      if (!current) return;
+      if (ids === null) {
+        changed = new Set([...changed, index]);
+        next();
+      } else {
+        faces = ids;
+      }
+    });
     return () => {
       current = false;
     };
@@ -82,7 +90,8 @@
   }
 
   function summary(): string {
-    return named > 0 ? `Named ${faceCount(named)} more ${name}.` : "";
+    const done = named > 0 ? `Named ${faceCount(named)} more ${name}.` : "";
+    return `${done} ${changedNote(changed.size)}`.trim();
   }
 
   function next(): void {
@@ -97,7 +106,7 @@
   }
 
   async function answer(what: SuggestionAnswer): Promise<void> {
-    if (asking === null || busy) return;
+    if (asking === null || busy || faces === null) return;
     const card = asking.card;
     const ids = what === "some" ? [...picked] : [];
     if (what === "some" && ids.length === 0) return;
@@ -108,7 +117,7 @@
       given = [...given, { at, answer: what, done }];
       named += done.named.length;
       const leaving = new Set(done.named);
-      const left = (faces ?? card.face_ids).filter((id) => !leaving.has(id));
+      const left = faces.filter((id) => !leaving.has(id));
       onCard(
         card.id,
         what === "yes" || left.length === 0
@@ -201,7 +210,7 @@
       <h2 id="suggest-title">
         {picking ? `Which are ${name}?` : `Is this also ${name}?`}
       </h2>
-      <span class="muted">{String(at + 1)} of {String(suggestions?.length ?? 0)}</span>
+      <span class="muted">{String(place.at)} of {String(place.of)}</span>
     </div>
     <p class="muted">
       {faceCount(asking.card.size)}{picking ? ". Tap the faces that are them." : ""}
@@ -253,7 +262,11 @@
           }}>Back</button
         >
       {:else}
-        <button type="button" class="yes" disabled={busy} onclick={() => answer("yes")}
+        <button
+          type="button"
+          class="yes"
+          disabled={busy || faces === null}
+          onclick={() => answer("yes")}
           >Yes, {name}<span class="key" aria-hidden="true">y</span></button
         >
         <button
@@ -263,7 +276,7 @@
             picking = true;
           }}>Some of them</button
         >
-        <button type="button" disabled={busy} onclick={() => answer("no")}
+        <button type="button" disabled={busy || faces === null} onclick={() => answer("no")}
           >No<span class="key" aria-hidden="true">n</span></button
         >
         <button type="button" disabled={busy} onclick={next}
