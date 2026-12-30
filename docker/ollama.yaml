@@ -7,6 +7,12 @@ services:
     image: ollama/ollama:0.40.2
     volumes:
       - ollama:/root/.ollama
+    environment:
+      # Ollama's model runner (llama-server) keeps each request's prompt state in
+      # memory for reuse, up to 8 GB by default. Every photo is a new prompt, so it
+      # only grows: by about 178 MB a photo, past the cap below, until it swaps and
+      # slows tenfold (#267). Ollama has no setting for it; llama-server reads this.
+      LLAMA_ARG_CACHE_RAM: "0"
     logging:
       driver: json-file
       options:

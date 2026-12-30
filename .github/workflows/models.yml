@@ -87,7 +87,8 @@ jobs:
 
       # Ollama for the tagger's test (test_tagger_model.py): docker/ollama.yaml's pinned
       # image, with OLLAMA_MODEL's default, which the test pulls on a cache miss. As
-      # the runner's user, so the cache can read what it pulled.
+      # the runner's user, so the cache can read what it pulled, and without the prompt
+      # cache, as docker/ollama.yaml.
       - name: Ollama's model
         id: ollama
         run: |
@@ -109,6 +110,7 @@ jobs:
           mkdir -p ~/.cache/photo-triage/ollama
           docker run -d --name ollama --user "$(id -u):$(id -g)" -e HOME=/tmp \
             -e OLLAMA_MODELS=/models -v ~/.cache/photo-triage/ollama:/models \
+            -e LLAMA_ARG_CACHE_RAM=0 \
             -p 127.0.0.1:11434:11434 "$IMAGE"
           for _ in $(seq 60); do
             curl -fsS http://127.0.0.1:11434/api/tags >/dev/null && exit 0

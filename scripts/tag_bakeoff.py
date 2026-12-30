@@ -237,11 +237,13 @@ def docker(*args: str) -> str:
 
 
 def fresh_container() -> OllamaTagger | None:
-    """A new bake-off container (so its peak memory is this model's), once it answers."""
+    """A new bake-off container (so its peak memory is this model's), once it answers.
+    Without llama-server's prompt cache, as `docker/ollama.yaml` runs it."""
     subprocess.run(["docker", "rm", "-f", CONTAINER], capture_output=True, check=False)
     docker(
         "run", "-d", "--name", CONTAINER, "--cpus", str(CPUS), "--memory", MEMORY_CAP,
-        "-p", f"127.0.0.1:{PORT}:11434", "-v", f"{VOLUME}:/root/.ollama", ollama_image(),
+        "-e", "LLAMA_ARG_CACHE_RAM=0", "-p", f"127.0.0.1:{PORT}:11434",
+        "-v", f"{VOLUME}:/root/.ollama", ollama_image(),
     )  # fmt: skip
     probe = OllamaTagger(f"http://127.0.0.1:{PORT}", "probe")
     for _ in range(60):
