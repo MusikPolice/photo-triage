@@ -15,6 +15,9 @@ import {
   undoSuggestion,
   nearestName,
   changedNote,
+  CountReads,
+  countingRuns,
+  getPeopleCounts,
   noneAlike,
   SuggestionSearches,
   suggestedFaces,
@@ -30,7 +33,7 @@ import {
   type FaceSelection,
   type PersonSummary,
 } from "../src/lib/people";
-import { ApiError } from "../src/lib/api";
+import { ApiError, type Activity } from "../src/lib/api";
 
 const PEOPLE: PersonSummary[] = [
   { id: 1, name: "Sam Rivera", face_count: 40, recognised: true },
@@ -341,5 +344,67 @@ describe("a suggested card the worker changed (#256)", () => {
     expect(changedNote(0)).toBe("");
     expect(changedNote(1)).toBe("1 group changed while you were answering.");
     expect(changedNote(2)).toBe("2 groups changed while you were answering.");
+  });
+});
+
+function urlOf(input: RequestInfo | URL): string {
+  if (typeof input === "string") return input;
+  return input instanceof URL ? input.href : input.url;
+}
+
+describe("the People page's counts, read from the server (#258)", () => {
+  it("reads the groups to name and the faces to confirm", async () => {
+    const fetchFn = vi.fn<typeof fetch>((input) =>
+      Promise.resolve(
+        Response.json(
+          urlOf(input).startsWith("/api/faces/confirm/count")
+            ? { count: 9 }
+            : { clusters: [], total: 2201, hidden: 40 },
+        ),
+      ),
+    );
+    expect(await getPeopleCounts(false, fetchFn)).toEqual({
+      total: 2201,
+      hidden: 40,
+      confirming: 9,
+    });
+    const urls = fetchFn.mock.calls.map(([input]) => urlOf(input));
+    expect(urls).toContain("/api/faces/clusters?offset=0&limit=1&faces=0");
+    expect(urls).toContain("/api/faces/confirm/count");
+  });
+
+  it("asks for the background faces' groups when they're shown", async () => {
+    const fetchFn = vi.fn<typeof fetch>(() =>
+      Promise.resolve(Response.json({ clusters: [], total: 1, hidden: 0, count: 0 })),
+    );
+    await getPeopleCounts(true, fetchFn);
+    expect(fetchFn.mock.calls.map(([input]) => urlOf(input))).toContain(
+      "/api/faces/clusters?offset=0&limit=1&faces=0&background=true",
+    );
+  });
+
+  it("changes its key when recognition or clustering finishes, and not for others", () => {
+    const at = (recognize: string | null, clusters: string | null, thumbs: string | null) =>
+      countingRuns({
+        stages: [
+          { stage: "recognize", last_finished_at: recognize },
+          { stage: "face_clusters", last_finished_at: clusters },
+          { stage: "thumbnail", last_finished_at: thumbs },
+        ],
+      } as unknown as Activity);
+    expect(countingRuns(null)).toBe("");
+    const before = at("2026-12-30T13:22:23Z", "2026-12-30T13:20:00Z", "a");
+    expect(at("2026-12-30T13:22:23Z", "2026-12-30T13:20:00Z", "b")).toBe(before);
+    expect(at("2026-12-30T13:25:00Z", "2026-12-30T13:20:00Z", "a")).not.toBe(before);
+    expect(at("2026-12-30T13:22:23Z", "2026-12-30T13:22:27Z", "a")).not.toBe(before);
+    expect(at(null, null, null)).not.toBe("");
+  });
+
+  it("shows only the latest read, so an earlier one answering late is dropped", () => {
+    const reads = new CountReads();
+    const first = reads.start();
+    const second = reads.start();
+    expect(reads.isLatest(first)).toBe(false);
+    expect(reads.isLatest(second)).toBe(true);
   });
 });

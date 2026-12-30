@@ -173,6 +173,15 @@ test("a person's view renames them, and a face un-named goes back to name", asyn
   await expect.poll(() => groupsLeft(page)).toBe(before + 1);
 });
 
+/** Close "Is this also NAME?" if naming found a card like them: the stack has a
+ * few faces in two pictures, so a card named may have a twin. */
+async function stopAsking(page: Page): Promise<void> {
+  await expect(page.getByRole("dialog", { name: /^Looking for more of / })).toBeHidden();
+  const asking = page.getByRole("dialog", { name: /^Is this also / });
+  if (await asking.isVisible()) await asking.getByRole("button", { name: "Stop asking" }).click();
+  await expect(asking).toBeHidden();
+}
+
 test("a near miss of a name is offered as Did you mean", async ({ page }, info) => {
   const person = `Snapped ${info.project.name}`;
   await openPeople(page);
@@ -182,6 +191,7 @@ test("a near miss of a name is offered as Did you mean", async ({ page }, info) 
   await expect(
     page.getByRole("status").filter({ hasText: `Named 1 face ${person}.` }),
   ).toBeVisible();
+  await stopAsking(page);
 
   const card = groups(page, 1).first();
   const field = card.getByRole("combobox");
@@ -269,4 +279,40 @@ test("a bar pinned to the window merges groups picked far apart, and Clear unpic
     .click();
   await pair.getByRole("button", { name: "Split out" }).click();
   await expect.poll(() => groupsLeft(page)).toBe(before);
+});
+
+test("the counts follow the worker: read again when recognition finishes", async ({
+  page,
+  request,
+}) => {
+  // #258. The spec plays the event stream: one activity, then the same with
+  // recognition finished again. The count it then reads is the spec's too.
+  const activity = (await (await request.get("/api/activity")).json()) as {
+    stages: { stage: string; last_finished_at: string | null }[];
+  };
+  const finished = (at: string) => ({
+    ...activity,
+    stages: activity.stages.map((stage) =>
+      stage.stage === "recognize" ? { ...stage, last_finished_at: at } : stage,
+    ),
+  });
+  // The stream ends after each message, and the browser opens it again 200 ms later.
+  let again = false;
+  await page.route("**/api/events", (route) => {
+    const body = finished(again ? "2026-12-30T10:05:00Z" : "2026-12-30T10:00:00Z");
+    return route.fulfill({
+      contentType: "text/event-stream",
+      body: `retry: 200\ndata: ${JSON.stringify(body)}\n\n`,
+    });
+  });
+  await openPeople(page);
+  const before = await groupsLeft(page);
+  await page.route("**/api/faces/clusters?offset=0&limit=1&faces=0*", async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as { total: number };
+    await route.fulfill({ response, json: { ...body, total: before + 100 } });
+  });
+  again = true;
+
+  await expect.poll(() => groupsLeft(page)).toBe(before + 100);
 });

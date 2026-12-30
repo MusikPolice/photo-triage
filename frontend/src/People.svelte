@@ -16,6 +16,9 @@
     getSuggestions,
     noneAlike,
     SuggestionSearches,
+    CountReads,
+    countingRuns,
+    getPeopleCounts,
     ignoreCluster,
     mergeClusters,
     nearestName,
@@ -34,6 +37,7 @@
     type Suggestion,
   } from "./lib/people";
   import { toggled } from "./lib/trash";
+  import type { ActivityFeed } from "./lib/activity.svelte";
   import { getConfirmCount, toConfirm } from "./lib/confirm";
   import { ROUTE_HREF } from "./lib/route";
   import PersonView from "./PersonView.svelte";
@@ -43,9 +47,12 @@
     /** The page's query: `?person=ID` shows that person's faces. */
     search?: string;
     onNavigate?: (path: string) => void;
+    /** The app's activity feed: the counts are read again when recognition or
+     * clustering finishes (#258). */
+    feed?: ActivityFeed;
   }
 
-  const { search = "", onNavigate = () => {} }: Props = $props();
+  const { search = "", onNavigate = () => {}, feed }: Props = $props();
   const personId = $derived(personFromSearch(search));
 
   let cards = $state.raw<ClusterCard[]>([]);
@@ -78,6 +85,30 @@
     suggestions: Suggestion[] | null;
   } | null>(null);
   const searches = new SuggestionSearches();
+  const countReads = new CountReads();
+
+  /** Show the counts as the server has them now (#258). */
+  async function readCounts(): Promise<void> {
+    const read = countReads.start();
+    try {
+      const counts = await getPeopleCounts(showingBackground);
+      if (!countReads.isLatest(read)) return;
+      total = counts.total;
+      hidden = counts.hidden;
+      confirming = counts.confirming;
+    } catch {
+      // The counts catch up on the next change or load.
+    }
+  }
+
+  // The worker changes the counts after a naming: recognition names faces and marks
+  // some to confirm, and clustering regroups the rest.
+  const runs = $derived(countingRuns(feed?.activity ?? null));
+  let runsSeen = "";
+  $effect(() => {
+    if (runsSeen !== "" && runs !== runsSeen) void readCounts();
+    runsSeen = runs;
+  });
 
   async function askAbout(personId: number, name: string): Promise<void> {
     const search = searches.start();
@@ -100,13 +131,13 @@
   /** A suggestion answered: the card's faces left to name, or none. */
   function onSuggestedCard(cardId: number, left: ClusterCard | null): void {
     if (left === null) {
-      if (cards.some((c) => c.id === cardId)) total = Math.max(0, total - 1);
       cards = cards.filter((c) => c.id !== cardId);
       forget([cardId]);
     } else {
       cards = cards.map((c) => (c.id === cardId ? left : c));
       selection = withoutCard(selection, cardId);
     }
+    void readCounts();
   }
 
   /** A suggestion's answer taken back: the card as it was. */
@@ -115,19 +146,19 @@
       cards = cards.map((c) => (c.id === card.id ? card : c));
     } else {
       cards = [card, ...cards];
-      total += 1;
     }
+    void readCounts();
   }
 
   async function onAsked(summary: string): Promise<void> {
     searches.stop();
     asking = null;
     if (summary !== "") message = `${message ?? ""} ${summary}`.trim();
+    void readCounts();
     try {
       people = await getPeople();
-      confirming = await getConfirmCount();
     } catch {
-      // The counts catch up on the next load.
+      // The people catch up on the next load.
     }
   }
 
@@ -193,7 +224,7 @@
     return act([card.id], "name them", async () => {
       const result = await nameCluster(card.id, wanted);
       cards = cards.filter((c) => c.id !== card.id);
-      total = Math.max(0, total - 1);
+      void readCounts();
       forget([card.id]);
       people = await getPeople();
       message = `Named ${faceCount(result.faces)} ${result.name ?? wanted}.`;
@@ -205,7 +236,7 @@
     return act([card.id], "ignore them", async () => {
       const result = await ignoreCluster(card.id);
       cards = cards.filter((c) => c.id !== card.id);
-      total = Math.max(0, total - 1);
+      void readCounts();
       forget([card.id]);
       message = `Ignored ${faceCount(result.faces)}. They won't be asked about again.`;
     });
@@ -216,7 +247,7 @@
     return act(cardIds, "merge them", async () => {
       const merged = await mergeClusters(cardIds);
       cards = afterMerge(cards, cardIds, merged);
-      total = Math.max(0, total - (cardIds.length - 1));
+      void readCounts();
       forget(cardIds);
       message = `Merged ${String(cardIds.length)} cards: ${faceCount(merged.size)}.`;
     });
@@ -228,7 +259,7 @@
     return act([card.id], "split them out", async () => {
       const added = await splitFaces(faces);
       cards = afterRemoving(cards, card.id, faces, added);
-      total += 1; // the button is there only while some faces stay
+      void readCounts();
       selection = withoutCard(selection, card.id);
       message = `Split ${faceCount(faces.length)} into a card of their own.`;
     });
@@ -240,7 +271,7 @@
     return act([card.id], "mark them", async () => {
       await rejectFaces(faces);
       cards = afterRemoving(cards, card.id, faces);
-      if (card.size === faces.length) total = Math.max(0, total - 1);
+      void readCounts();
       selection = withoutCard(selection, card.id);
       message = `Marked ${faceCount(faces.length)} as not a face.`;
     });

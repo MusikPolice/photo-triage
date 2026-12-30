@@ -117,7 +117,7 @@
   {:else if route === "duplicates"}
     <Duplicates />
   {:else if route === "people"}
-    <People {search} onNavigate={navigate} />
+    <People {search} onNavigate={navigate} {feed} />
   {:else if route === "quality"}
     <Quality />
   {:else if route === "trash"}
