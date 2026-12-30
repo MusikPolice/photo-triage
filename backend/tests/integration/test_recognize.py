@@ -3,6 +3,8 @@ borderline ones marked for confirmation, labelled faces never changed, and the j
 queued after detection and after the labels change."""
 
 import datetime as dt
+from collections.abc import Callable
+from contextlib import AbstractContextManager
 from pathlib import Path
 
 import numpy as np
@@ -28,6 +30,7 @@ from photo_triage.db.models import (
     Person,
 )
 from photo_triage.files import ExifTool
+from photo_triage.pipeline import recognize as recognize_module
 from photo_triage.pipeline.embed import to_blob
 from photo_triage.pipeline.recognize import best_matches, recognize
 from photo_triage.settings import Settings
@@ -338,3 +341,85 @@ def test_faces_recognition_labelled_itself_don_t_vote(faces: Faces, migrated: En
     # Only Ada's own face votes, and the probe isn't like it.
     found = faces.get(probe)
     assert (found.person_id, found.candidate_person_id) == (None, None)
+
+
+class _Between:
+    """Sessions that run `then` before the write transaction number `nth`, from
+    another connection, as the API would between recognition's batches (#257)."""
+
+    def __init__(self, engine: Engine, nth: int, then: Callable[[], None]) -> None:
+        self._sessions = sessionmaker(engine)
+        self._nth, self._then, self._begun = nth, then, 0
+
+    def __call__(self) -> Session:
+        return self._sessions()
+
+    def begin(self) -> AbstractContextManager[Session]:
+        self._begun += 1
+        if self._begun == self._nth:
+            self._then()
+        return self._sessions.begin()
+
+
+def _batched(faces: Faces) -> tuple[int, int, list[int], list[int]]:
+    """Ada with three faces, and five faces like her on items of their own, then five
+    borderline ones. Returns Ada, Bo, the near faces and the borderline ones."""
+    ada, bo = faces.person("Ada"), faces.person("Bo")
+    a = unit(1)
+    for n in range(3):
+        faces.add(like(a, 0.95, 10 + n), ada)
+    near = [faces.add(like(a, 0.8, 20 + n)) for n in range(5)]
+    borderline = [faces.add(like(a, 0.35, 30 + n)) for n in range(5)]
+    return ada, bo, near, borderline
+
+
+def test_results_are_written_in_batches_as_in_one(
+    faces: Faces, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(recognize_module, "WRITE_BATCH_ITEMS", 2)
+    monkeypatch.setattr(recognize_module, "WRITE_BATCH_FACES", 2)
+    ada, _, near, borderline = _batched(faces)
+    sessions = _Between(migrated, 0, lambda: None)
+
+    done = recognize(sessions, JobQueue(lambda: NOW), THRESHOLD, BORDERLINE, NOW)  # pyright: ignore[reportArgumentType]
+
+    assert (done.assigned, done.candidates) == (5, 5)
+    assert sessions._begun == 3 + 3  # pyright: ignore[reportPrivateUsage]
+    assert {faces.get(f).person_id for f in near} == {ada}
+    assert {faces.get(f).candidate_person_id for f in borderline} == {ada}
+    with Session(migrated) as session:
+        written = session.scalars(sa.select(MetadataWrite.item_id)).all()
+    assert sorted(written) == sorted(faces.get(f).item_id for f in near)
+
+
+def test_a_face_labelled_between_batches_is_left_as_labelled(
+    faces: Faces, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(recognize_module, "WRITE_BATCH_ITEMS", 2)
+    monkeypatch.setattr(recognize_module, "WRITE_BATCH_FACES", 2)
+    ada, bo, near, borderline = _batched(faces)
+    named, rejected, confirmed = near[-1], near[-2], borderline[-1]
+
+    def label() -> None:
+        # Another connection writes while recognition is between batches: the
+        # database isn't locked, and what it writes stays.
+        with Session(migrated) as session, session.begin():
+            session.execute(
+                sa.update(Face)
+                .where(Face.id.in_([named, confirmed]))
+                .values(person_id=bo, assigned_by=FaceAssignment.MANUAL, actor="someone")
+            )
+            session.execute(sa.update(Face).where(Face.id == rejected).values(rejected_at=NOW))
+
+    sessions = _Between(migrated, 2, label)
+    done = recognize(sessions, JobQueue(lambda: NOW), THRESHOLD, BORDERLINE, NOW)  # pyright: ignore[reportArgumentType]
+
+    assert done.assigned == 3
+    assert {faces.get(f).person_id for f in near[:3]} == {ada}
+    kept = faces.get(named)
+    assert (kept.person_id, kept.assigned_by, kept.actor) == (bo, FaceAssignment.MANUAL, "someone")
+    assert faces.get(rejected).person_id is None
+    assert faces.get(confirmed).candidate_person_id is None
+    with Session(migrated) as session:
+        written = set(session.scalars(sa.select(MetadataWrite.item_id)))
+    assert written == {faces.get(f).item_id for f in near[:3]}
