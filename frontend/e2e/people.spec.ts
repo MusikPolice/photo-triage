@@ -280,3 +280,39 @@ test("a bar pinned to the window merges groups picked far apart, and Clear unpic
   await pair.getByRole("button", { name: "Split out" }).click();
   await expect.poll(() => groupsLeft(page)).toBe(before);
 });
+
+test("the counts follow the worker: read again when recognition finishes", async ({
+  page,
+  request,
+}) => {
+  // #258. The spec plays the event stream: one activity, then the same with
+  // recognition finished again. The count it then reads is the spec's too.
+  const activity = (await (await request.get("/api/activity")).json()) as {
+    stages: { stage: string; last_finished_at: string | null }[];
+  };
+  const finished = (at: string) => ({
+    ...activity,
+    stages: activity.stages.map((stage) =>
+      stage.stage === "recognize" ? { ...stage, last_finished_at: at } : stage,
+    ),
+  });
+  // The stream ends after each message, and the browser opens it again 200 ms later.
+  let again = false;
+  await page.route("**/api/events", (route) => {
+    const body = finished(again ? "2026-12-30T10:05:00Z" : "2026-12-30T10:00:00Z");
+    return route.fulfill({
+      contentType: "text/event-stream",
+      body: `retry: 200\ndata: ${JSON.stringify(body)}\n\n`,
+    });
+  });
+  await openPeople(page);
+  const before = await groupsLeft(page);
+  await page.route("**/api/faces/clusters?offset=0&limit=1&faces=0*", async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as { total: number };
+    await route.fulfill({ response, json: { ...body, total: before + 100 } });
+  });
+  again = true;
+
+  await expect.poll(() => groupsLeft(page)).toBe(before + 100);
+});
