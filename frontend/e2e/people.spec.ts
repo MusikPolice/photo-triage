@@ -173,6 +173,15 @@ test("a person's view renames them, and a face un-named goes back to name", asyn
   await expect.poll(() => groupsLeft(page)).toBe(before + 1);
 });
 
+/** Close "Is this also NAME?" if naming found a card like them: the stack has a
+ * few faces in two pictures, so a card named may have a twin. */
+async function stopAsking(page: Page): Promise<void> {
+  await expect(page.getByRole("dialog", { name: /^Looking for more of / })).toBeHidden();
+  const asking = page.getByRole("dialog", { name: /^Is this also / });
+  if (await asking.isVisible()) await asking.getByRole("button", { name: "Stop asking" }).click();
+  await expect(asking).toBeHidden();
+}
+
 test("a near miss of a name is offered as Did you mean", async ({ page }, info) => {
   const person = `Snapped ${info.project.name}`;
   await openPeople(page);
@@ -182,6 +191,7 @@ test("a near miss of a name is offered as Did you mean", async ({ page }, info) 
   await expect(
     page.getByRole("status").filter({ hasText: `Named 1 face ${person}.` }),
   ).toBeVisible();
+  await stopAsking(page);
 
   const card = groups(page, 1).first();
   const field = card.getByRole("combobox");

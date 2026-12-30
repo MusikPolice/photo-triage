@@ -1,8 +1,8 @@
 /** The People page (plan §6.9 step 3): cluster cards to name, merge and split, the
  * people named so far, and what the page needs to work them out. */
 
-import { ApiError, getJson, postJson } from "./api";
-import { isShortcut, type KeyEvent } from "./confirm";
+import { ApiError, getJson, postJson, type Activity } from "./api";
+import { getConfirmCount, isShortcut, type KeyEvent } from "./confirm";
 import type { components } from "./api-types";
 
 type Schemas = components["schemas"];
@@ -30,8 +30,9 @@ export function getClusters(
   limit: number = CARD_PAGE_SIZE,
   fetchFn: typeof fetch = fetch,
   background = false,
+  faces: number = CARD_FACES,
 ): Promise<ClusterPage> {
-  let query = `offset=${String(offset)}&limit=${String(limit)}&faces=${String(CARD_FACES)}`;
+  let query = `offset=${String(offset)}&limit=${String(limit)}&faces=${String(faces)}`;
   if (background) query += "&background=true";
   return getJson<ClusterPage>(`/faces/clusters?${query}`, fetchFn);
 }
@@ -156,6 +157,59 @@ export class SuggestionSearches {
 
   isCurrent(search: number): boolean {
     return search === this.#latest;
+  }
+}
+
+/** The People page's counts, as the server has them. */
+export interface PeopleCounts {
+  /** Groups of faces to name. */
+  total: number;
+  /** Groups of background faces left out (#238). */
+  hidden: number;
+  /** Faces waiting in the confirmation queue. */
+  confirming: number;
+}
+
+/** Read the counts again: after any change on the page, and when the worker has
+ * changed them (#258). The page doesn't work them out itself, since a change can
+ * reach groups it hasn't loaded, and the worker regroups the faces after a naming. */
+export async function getPeopleCounts(
+  background: boolean,
+  fetchFn: typeof fetch = fetch,
+): Promise<PeopleCounts> {
+  const [page, confirming] = await Promise.all([
+    getClusters(0, 1, fetchFn, background, 0),
+    getConfirmCount(fetchFn),
+  ]);
+  return { total: page.total, hidden: page.hidden, confirming };
+}
+
+/** The worker stages whose runs change the People page's counts: recognition
+ * names faces and marks them to confirm; clustering regroups the rest. */
+const COUNTING_STAGES: readonly string[] = ["recognize", "face_clusters"];
+
+/** When those stages last finished, as one key: it changes when either finishes
+ * again. Empty before the activity has loaded. */
+export function countingRuns(activity: Activity | null): string {
+  if (activity === null) return "";
+  return activity.stages
+    .filter((stage) => COUNTING_STAGES.includes(stage.stage))
+    .map((stage) => `${stage.stage}@${stage.last_finished_at ?? ""}`)
+    .join(" ");
+}
+
+/** Reads of the counts, of which only the latest is shown: an earlier one may
+ * answer after it, with numbers from before the last change. */
+export class CountReads {
+  #latest = 0;
+
+  start(): number {
+    this.#latest += 1;
+    return this.#latest;
+  }
+
+  isLatest(read: number): boolean {
+    return read === this.#latest;
   }
 }
 

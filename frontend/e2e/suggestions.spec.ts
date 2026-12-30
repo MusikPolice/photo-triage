@@ -69,6 +69,8 @@ test("naming a card asks about others in a modal, which can be answered, undone 
   await expect(dialog.getByText("2 of 2")).toBeVisible();
   await dialog.getByRole("button", { name: /^Undo/ }).click();
   await expect(dialog.getByText("1 of 2")).toBeVisible();
+  // Its faces load again before it can be answered (#256).
+  await expect(dialog.getByRole("button", { name: /^No/ })).toBeEnabled();
 
   if (info.project.name === "desktop") await page.keyboard.press("n");
   else await dialog.getByRole("button", { name: /^No/ }).click();
@@ -197,4 +199,53 @@ test("a suggested card the worker emptied meanwhile is skipped, not shown empty"
 
   await expect(dialog).toBeHidden();
   await expect(page.getByText("2 groups changed while you were answering.")).toBeVisible();
+});
+
+test("answering about a card not on the page keeps the groups count right, and Undo too", async ({
+  page,
+  request,
+}, info) => {
+  const person = `Suggested elsewhere ${info.project.name}`;
+  const page1 = (await (await request.get("/api/faces/clusters")).json()) as { clusters: Card[] };
+  const [elsewhere, next] = page1.clusters.filter((card) => card.size === 1).slice(1, 3);
+  if (elsewhere === undefined || next === undefined) throw new Error("Too few groups of one face");
+  // The card is further down than the page has loaded: leave it out of the cards
+  // the page shows. The counts come from the backend as they are (#258).
+  await page.route("**/api/faces/clusters?offset=0&limit=30*", async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as { clusters: Card[] };
+    await route.fulfill({
+      response,
+      json: { ...body, clusters: body.clusters.filter((card) => card.id !== elsewhere.id) },
+    });
+  });
+  await page.route("**/api/people/*/suggestions", (route) =>
+    route.fulfill({
+      json: [
+        { card: elsewhere, similarity: 0.5 },
+        { card: next, similarity: 0.4 },
+      ],
+    }),
+  );
+
+  await page.goto("/");
+  await page.locator("header").getByRole("link", { name: "People" }).click();
+  const left = page.getByText(/groups? of faces to name/);
+  await expect(left).toBeVisible();
+  const count = async () => Number(((await left.textContent()) ?? "").trim().split(" ")[0]);
+  const before = await count();
+  await nameFirstSingle(page, person);
+
+  const dialog = page.getByRole("dialog", { name: `Is this also ${person}?` });
+  await expect(dialog.getByText("1 of 2")).toBeVisible();
+  await expect.poll(count).toBe(before - 1);
+  await expect(dialog.locator("img")).toHaveJSProperty("complete", true);
+  await dialog.getByRole("button", { name: `Yes, ${person}` }).click();
+  await expect(dialog.getByText("2 of 2")).toBeVisible();
+  await expect.poll(count).toBe(before - 2);
+  await dialog.getByRole("button", { name: /^Undo/ }).click();
+  await expect(dialog.getByText("1 of 2")).toBeVisible();
+  await expect.poll(count).toBe(before - 1);
+  await dialog.getByRole("button", { name: "Stop asking" }).click();
+  await expect(dialog).toBeHidden();
 });
