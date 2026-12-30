@@ -206,6 +206,10 @@ junk-folders *args:
 face-folders *args:
     uv run --no-sync --project backend python scripts/face_folders.py {{args}}
 
+# Each tagging model on a sample of the dry run, under the NUC's CPU cap, and a page to judge them on, outside the repo (#267)
+tag-bakeoff *args:
+    uv run --no-sync --project backend python scripts/tag_bakeoff.py {{args}}
+
 # Every pre-commit hook against every file
 pre-commit:
     pre-commit run --all-files

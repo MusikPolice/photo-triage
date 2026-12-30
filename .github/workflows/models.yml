@@ -1,5 +1,6 @@
 # The model tier (docs/dev-environment.md §6, §8): `pytest -m models`, the real ML
-# models on the tier-1 fixtures. Slow and needs ~1 GB of weights, so it runs on
+# models on the tier-1 fixtures. Slow and needs ~3 GB of weights (~1 GB of CLIP and
+# InsightFace, and Ollama's tagging model), so it runs on
 # main, nightly, and on PRs that touch the adapters or the export (`just check` leaves
 # it out), not on every PR.
 # Not a required check.
@@ -18,6 +19,7 @@ on:
       - backend/tests/models/**
       - backend/uv.lock
       - scripts/export_clip_onnx.py
+      - docker/ollama.yaml
       - .github/workflows/models.yml
 
 permissions:
@@ -82,6 +84,38 @@ jobs:
         if: steps.weights.outputs.cache-hit != 'true'
         working-directory: backend
         run: uv run --no-sync python ../scripts/export_clip_onnx.py --out ~/.cache/photo-triage/models/clip
+
+      # Ollama for the tagger's test (test_tagger_model.py): docker/ollama.yaml's pinned
+      # image, with OLLAMA_MODEL's default, which the test pulls on a cache miss. As
+      # the runner's user, so the cache can read what it pulled.
+      - name: Ollama's model
+        id: ollama
+        run: |
+          model="$(sed -n 's/^ *ollama_model: str = "\(.*\)"$/\1/p' backend/src/photo_triage/settings.py)"
+          image="$(sed -n 's/^ *image: *\(ollama\/ollama:.*\)$/\1/p' docker/ollama.yaml)"
+          [[ -n "$model" && -n "$image" ]] || { echo "No OLLAMA_MODEL default or Ollama image" >&2; exit 1; }
+          echo "model=$model" >> "$GITHUB_OUTPUT"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/photo-triage/ollama
+          key: ollama-${{ steps.ollama.outputs.model }}
+
+      - name: Start Ollama
+        env:
+          IMAGE: ${{ steps.ollama.outputs.image }}
+        run: |
+          mkdir -p ~/.cache/photo-triage/ollama
+          docker run -d --name ollama --user "$(id -u):$(id -g)" -e HOME=/tmp \
+            -e OLLAMA_MODELS=/models -v ~/.cache/photo-triage/ollama:/models \
+            -p 127.0.0.1:11434:11434 "$IMAGE"
+          for _ in $(seq 60); do
+            curl -fsS http://127.0.0.1:11434/api/tags >/dev/null && exit 0
+            sleep 1
+          done
+          docker logs ollama
+          exit 1
 
       - name: Model tier
         run: just test-models
