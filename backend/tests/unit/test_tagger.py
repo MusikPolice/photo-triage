@@ -16,6 +16,7 @@ from photo_triage.ml.tagger import (
     MAX_DESCRIPTION_CHARS,
     MAX_TAG_CHARS,
     MAX_TAGS,
+    REPLY_SCHEMA,
     FakeTagger,
     TaggerReplyError,
     Tagging,
@@ -108,6 +109,38 @@ def test_a_long_description_is_cut_at_a_word() -> None:
 
     assert len(description) <= MAX_DESCRIPTION_CHARS
     assert description.endswith("word…")
+
+
+CUT_OFF = (
+    "Two people are lying on a space shuttle, with one person smiling and the other "
+    "person looking at the camera. The space shuttle has a white door and a blue and "
+    "white sticker on it. The people are wearing blue and black clothing. The sky is "
+    "visible in the background. The time of day is daytime. The wx"
+)
+"""moondream's description of the face fixture, stopped at the schema's 300
+characters (#266)."""
+
+
+def test_a_description_cut_off_at_the_limit_keeps_its_whole_sentences() -> None:
+    assert len(CUT_OFF) == MAX_DESCRIPTION_CHARS
+
+    description = parse_reply(json.dumps({"description": CUT_OFF, "tags": []})).description
+
+    assert description == CUT_OFF.removesuffix(" The wx")
+
+
+def test_a_short_description_is_kept_as_it_is() -> None:
+    reply = json.dumps({"description": "  A dog   on a beach ", "tags": []})
+
+    assert parse_reply(reply).description == "A dog on a beach"
+
+
+def test_the_schema_bounds_what_the_server_lets_the_model_write() -> None:
+    properties = REPLY_SCHEMA["properties"]
+
+    assert properties["description"]["maxLength"] == MAX_DESCRIPTION_CHARS
+    assert properties["tags"]["maxItems"] == MAX_TAGS
+    assert properties["tags"]["items"]["maxLength"] == MAX_TAG_CHARS
 
 
 def test_tags_are_cleaned_deduplicated_and_capped() -> None:

@@ -56,8 +56,14 @@ themselves until they run out of tokens; a photo needs nowhere near this many.""
 MAX_TAG_CHARS = 40
 """A longer "tag" is a sentence the model put in the list, and is dropped."""
 
-MAX_DESCRIPTION_CHARS = 400
-"""A description is one sentence. A longer one is cut at a word, with an ellipsis."""
+MAX_DESCRIPTION_CHARS = 300
+"""A description is one sentence. The server stops the model's at this length (see
+`REPLY_SCHEMA`), and a description cut off there is trimmed to its last whole
+sentence, or else to a word, with an ellipsis."""
+
+MAX_REPLY_TOKENS = 512
+"""The most a reply may run to. One within the schema's bounds is about 300 tokens;
+this stops a model that loops anyway from spending minutes on one photo."""
 
 GENERATE_TIMEOUT_S = 600.0
 """How long one caption may take. On CPU one takes 15 to 60 s (plan §6.6), and the
@@ -72,13 +78,20 @@ PULL_TIMEOUT_S = 3600.0
 REPLY_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
-        "description": {"type": "string"},
-        "tags": {"type": "array", "items": {"type": "string"}},
+        "description": {"type": "string", "maxLength": MAX_DESCRIPTION_CHARS},
+        "tags": {
+            "type": "array",
+            "items": {"type": "string", "maxLength": MAX_TAG_CHARS},
+            "maxItems": MAX_TAGS,
+        },
     },
     "required": ["description", "tags"],
 }
 """Ollama's structured output: the server constrains the model's reply to this.
-The reply is still checked, since not every model keeps to it."""
+The lengths matter: unbounded, moondream described the face fixture in a loop until
+it ran out of tokens, 1,195 of them in 109 s, and the reply wasn't JSON (#266).
+Bounded, the server closes the string and the list, and the reply took 10 s. The
+reply is still checked, since a server or model may not keep to the schema."""
 
 
 @dataclass(frozen=True)
@@ -120,7 +133,7 @@ def prompt(people: Sequence[str] = ()) -> str:
         '- "description": one plain-language sentence saying what the photo shows.',
         '- "tags": a list of short lowercase keywords for the setting, objects, '
         "activities, colours, weather and time of day, and people by role or "
-        'appearance (e.g. "child", "grandmother").',
+        "appearance.",
     ]
     names = [name.strip() for name in people if name.strip()]
     if names:
@@ -179,12 +192,21 @@ def clean_tags(tags: Any) -> tuple[str, ...]:
     return tuple(kept)
 
 
+_SENTENCE_END = re.compile(r"[.!?][\"')]?(?=\s|$)")
+
+
 def _sentence(text: str) -> str:
+    """`text` with its spaces collapsed, at most `MAX_DESCRIPTION_CHARS`. Text the
+    length limit cut off mid-sentence is trimmed to its last whole sentence."""
     text = " ".join(text.split())
-    if len(text) <= MAX_DESCRIPTION_CHARS:
+    if len(text) > MAX_DESCRIPTION_CHARS:
+        text = text[: MAX_DESCRIPTION_CHARS - 1]
+    elif len(text) < MAX_DESCRIPTION_CHARS - 1 or _SENTENCE_END.search(text[-2:]):
         return text
-    cut = text[: MAX_DESCRIPTION_CHARS - 1].rsplit(" ", 1)[0]
-    return f"{cut}…"
+    ends = list(_SENTENCE_END.finditer(text))
+    if ends:
+        return text[: ends[-1].end()]
+    return f"{text.rsplit(' ', 1)[0]}…"
 
 
 def encode(picture: Picture) -> bytes:
@@ -223,7 +245,7 @@ class OllamaTagger:
                 "format": REPLY_SCHEMA,
                 "stream": False,
                 # The same photo should get the same caption each time.
-                "options": {"temperature": 0},
+                "options": {"temperature": 0, "num_predict": MAX_REPLY_TOKENS},
             },
             self._generate_timeout_s,
         )
