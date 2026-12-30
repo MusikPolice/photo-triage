@@ -43,6 +43,10 @@ fi
 
 backend=(uv run --no-sync --project backend)
 
+# The API and worker run natively, so they reach the Ollama started below on
+# localhost, not at Compose's service name. An OLLAMA_URL in the environment wins.
+export OLLAMA_URL="${OLLAMA_URL:-http://localhost:11434}"
+
 # As `just db-migrate`: it backs the database up first if it needs upgrading.
 status=0
 "${backend[@]}" python -m photo_triage.db migrate || status=$?

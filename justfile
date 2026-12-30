@@ -9,7 +9,9 @@ doctor:
     #!/usr/bin/env bash
     status=0
     ./scripts/bootstrap.sh --check || status=1
-    uv run --no-sync --project backend python scripts/check_env.py || status=1
+    # Ollama where `just dev` runs it (scripts/dev.sh), unless set in the environment.
+    OLLAMA_URL="${OLLAMA_URL:-http://localhost:11434}" \
+      uv run --no-sync --project backend python scripts/check_env.py || status=1
     exit "$status"
 
 # Migrate, then the API, worker, Vite dev server and Ollama together; Ctrl-C stops them all. Extra arguments go to Vite

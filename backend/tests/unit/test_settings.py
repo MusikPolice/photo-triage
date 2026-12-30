@@ -35,6 +35,8 @@ PUBLIC_SETTINGS = {
     "app_threads",
     "models_dir",
     "clip_model",
+    "ollama_url",
+    "ollama_model",
     "scan_schedule",
     "worker_quiet_hours",
     "tz",

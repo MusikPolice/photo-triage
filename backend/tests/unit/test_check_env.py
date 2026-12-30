@@ -95,3 +95,41 @@ def test_passes_when_photo_dir_is_in_the_real_library_and_read_only(
 
     assert ("ok", f"PHOTO_DIR ({library}) is read-only") in _levels(results)
     assert all(r.level != "fail" for r in results)
+
+
+class _StubTagger:
+    model = "moondream"
+
+    def __init__(self, has_model: bool | Exception) -> None:
+        self._has_model = has_model
+
+    def has_model(self) -> bool:
+        if isinstance(self._has_model, Exception):
+            raise self._has_model
+        return self._has_model
+
+
+def test_reports_ollama_with_its_model() -> None:
+    result = check_env.ollama_check(_StubTagger(True))
+
+    assert (result.level, result.message) == ("ok", "Ollama answers, with moondream")
+
+
+def test_warns_when_ollama_lacks_the_model_which_the_worker_pulls() -> None:
+    result = check_env.ollama_check(_StubTagger(False))
+
+    assert result.level == "warn"
+    assert "hasn't got moondream" in result.message
+    assert "pulls it" in result.message
+
+
+def test_warns_when_ollama_does_not_answer() -> None:
+    from photo_triage.ml.tagger import TaggerUnavailableError
+
+    result = check_env.ollama_check(
+        _StubTagger(TaggerUnavailableError("Ollama at http://localhost:11434 can't be reached"))
+    )
+
+    assert result.level == "warn"
+    assert result.message.startswith("Ollama at http://localhost:11434 can't be reached.")
+    assert "just dev" in result.message
