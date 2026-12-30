@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """App-level checks for `just doctor`, after `scripts/bootstrap.sh --check`
-(dev-environment §2): `.env` and the settings it gives.
+(dev-environment §2): `.env` and the settings it gives, and whether Ollama
+answers at `OLLAMA_URL` with `OLLAMA_MODEL`.
 
 Run from the repo root in the backend's environment:
   uv run --no-sync --project backend python scripts/check_env.py
@@ -18,6 +19,7 @@ from pathlib import Path
 from typing import Literal
 
 from photo_triage.db.migrate import SchemaError, check_schema
+from photo_triage.ml.tagger import OllamaTagger, TaggerError
 from photo_triage.settings import ENV_FILE, SettingsError, load_settings
 
 UTC_NAMES = frozenset({"UTC", "Etc/UTC", "Etc/Universal", "Universal", "Etc/Zulu", "Zulu"})
@@ -85,13 +87,39 @@ def run_checks(real_library: Path = REAL_LIBRARY) -> list[Result]:
     return results
 
 
+def ollama_check(tagger: OllamaTagger) -> Result:
+    """Whether Ollama answers and has the model. Warnings only: nothing but the
+    tagging stage needs it, and it pulls a missing model itself."""
+    try:
+        has_model = tagger.has_model()
+    except TaggerError as e:
+        return Result(
+            "warn",
+            f"{e}.\nTagging waits until it answers. `just dev` starts it; "
+            "`just dev --no-ollama` doesn't.",
+        )
+    if not has_model:
+        return Result(
+            "warn",
+            f"Ollama answers, but hasn't got {tagger.model} yet. The worker pulls it "
+            "before tagging (1 to 4 GB).",
+        )
+    return Result("ok", f"Ollama answers, with {tagger.model}")
+
+
 def main() -> int:
     color = sys.stdout.isatty()
     bold, reset = ("\033[1m", "\033[0m") if color else ("", "")
     marks = {"ok": ("✓", "\033[32m"), "warn": ("!", "\033[33m"), "fail": ("✗", "\033[31m")}
 
-    print(f"\n{bold}==> .env and settings{reset}")
+    print(f"\n{bold}==> .env, settings and Ollama{reset}")
     results = run_checks()
+    try:
+        settings = load_settings()
+    except SettingsError:
+        pass  # run_checks reported it
+    else:
+        results.append(ollama_check(OllamaTagger(settings.ollama_url, settings.ollama_model)))
     for result in results:
         mark, start = marks[result.level]
         first, *rest = result.message.splitlines()

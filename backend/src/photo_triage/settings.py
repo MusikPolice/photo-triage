@@ -166,6 +166,13 @@ class Settings(BaseSettings):
     """The model weights: CLIP's export, InsightFace's and the aesthetic predictor's.
     Where `scripts/bootstrap.sh` puts them by default; `/models` in the container."""
 
+    ollama_url: str = "http://ollama:11434"
+    """The Ollama server that tags photos (plan §6.6): Compose's `ollama` service by
+    default. `just dev` sets `http://localhost:11434`, where it runs Ollama."""
+
+    ollama_model: str = "moondream"
+    """The Ollama vision model that captions and tags photos, pulled on first use."""
+
     clip_model: str = "ViT-B-32"
     """The CLIP model, as exported to `models_dir/clip/<name>` (plan §6.3)."""
 

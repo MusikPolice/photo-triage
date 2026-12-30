@@ -1,0 +1,328 @@
+"""Captions and tags from a vision model (plan §5, §6.6), behind one interface:
+`tag(picture, people)` gives a one-sentence `description` and a flat list of
+lowercase `tags` for an upright picture, given the names of the people labelled in
+it, which the model may use in the caption.
+
+- `OllamaTagger` asks the Ollama server at `OLLAMA_URL` to run `OLLAMA_MODEL`. It
+  pulls the model the first time it's needed, if the server doesn't have it.
+- `FakeTagger` answers from the picture's pixels, without Ollama, for the default
+  test suite and the end-to-end stack (dev-environment §6).
+
+Failures are of two kinds, which the caller treats differently: `TaggerUnavailable`
+when Ollama can't be reached or doesn't answer in time, so that every item would
+fail alike and it's worth waiting, and `TaggerReplyError` when it answered but the
+answer was unusable, which is about this item and worth a retry.
+
+Ollama is called with the standard library's HTTP client, so the worker needs no
+new dependency.
+"""
+
+import base64
+import io
+import json
+import logging
+import re
+import time
+import urllib.error
+import urllib.request
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Any, Protocol
+
+import numpy as np
+from numpy.typing import NDArray
+from PIL import Image
+
+log = logging.getLogger(__name__)
+
+Picture = NDArray[np.uint8]
+"""`[height, width, 3]`, RGB, upright."""
+
+IMAGE_LONG_EDGE_PX = 768
+"""The long edge of the JPEG sent to the model. The candidates (plan §5) see far
+less than a photo has: moondream's encoder takes 378 px crops, Gemma 3 one 896 px
+square, and Qwen2.5-VL spends one token per 28 px square, so 768 px is about 750
+tokens to it. Larger costs Qwen time on CPU and the others nothing but the upload;
+smaller starts to lose what a caption names, like text on a sign. The bake-off
+(#267) can revisit it."""
+
+JPEG_QUALITY = 85
+"""Visually lossless for a model, at a fraction of the size of 95."""
+
+MAX_TAGS = 20
+"""Tags kept from one reply, in the model's order. Small models sometimes repeat
+themselves until they run out of tokens; a photo needs nowhere near this many."""
+
+MAX_TAG_CHARS = 40
+"""A longer "tag" is a sentence the model put in the list, and is dropped."""
+
+MAX_DESCRIPTION_CHARS = 400
+"""A description is one sentence. A longer one is cut at a word, with an ellipsis."""
+
+GENERATE_TIMEOUT_S = 600.0
+"""How long one caption may take. On CPU one takes 15 to 60 s (plan §6.6), and the
+first after a while longer, as Ollama loads the model into memory."""
+
+REQUEST_TIMEOUT_S = 10.0
+"""For the quick calls: listing the server's models."""
+
+PULL_TIMEOUT_S = 3600.0
+"""Pulling a model downloads 1 to 4 GB once."""
+
+REPLY_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "description": {"type": "string"},
+        "tags": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["description", "tags"],
+}
+"""Ollama's structured output: the server constrains the model's reply to this.
+The reply is still checked, since not every model keeps to it."""
+
+
+@dataclass(frozen=True)
+class Tagging:
+    description: str
+    """One plain-language sentence."""
+    tags: tuple[str, ...]
+    """Lowercase, trimmed, without duplicates, at most `MAX_TAGS`."""
+
+
+class TaggerError(Exception):
+    """Tagging failed."""
+
+
+class TaggerUnavailableError(TaggerError):
+    """Ollama can't be reached, or didn't answer in time."""
+
+
+class TaggerReplyError(TaggerError):
+    """Ollama answered, but not with a usable caption and tags."""
+
+
+class Tagger(Protocol):
+    @property
+    def model(self) -> str:
+        """The model's name, e.g. `moondream`, which the stage's version records."""
+        ...
+
+    def tag(self, picture: Picture, people: Sequence[str] = ()) -> Tagging:
+        """The caption and tags for `picture`, in which `people` are labelled."""
+        ...
+
+
+def prompt(people: Sequence[str] = ()) -> str:
+    """What the model is asked, naming the people labelled in the picture, if any."""
+    lines = [
+        "Describe this photo for a family photo library.",
+        "Reply with JSON only, with two fields:",
+        '- "description": one plain-language sentence saying what the photo shows.',
+        '- "tags": a list of short lowercase keywords for the setting, objects, '
+        "activities, colours, weather and time of day, and people by role or "
+        'appearance (e.g. "child", "grandmother").',
+    ]
+    names = [name.strip() for name in people if name.strip()]
+    if names:
+        lines.append(
+            f"The people in it are {_listed(names)}. Use their names in the description; "
+            "don't add names as tags."
+        )
+    return "\n".join(lines)
+
+
+def _listed(names: Sequence[str]) -> str:
+    if len(names) == 1:
+        return names[0]
+    return f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+_FENCE = re.compile(r"^\s*```(?:json)?\s*(.*?)\s*```\s*$", re.DOTALL | re.IGNORECASE)
+
+
+def parse_reply(text: str) -> Tagging:
+    """The caption and tags in a model's reply. Raises `TaggerReplyError` if it
+    isn't a JSON object with a description and a list of tags."""
+    fenced = _FENCE.match(text)
+    try:
+        reply: object = json.loads(fenced.group(1) if fenced else text)
+    except json.JSONDecodeError as e:
+        raise TaggerReplyError(f"the reply isn't JSON ({e.msg}): {text[:200]!r}") from None
+    if not isinstance(reply, dict):
+        raise TaggerReplyError(f"the reply isn't a JSON object: {text[:200]!r}")
+    fields: dict[str, object] = {str(k).lower(): v for k, v in reply.items()}  # pyright: ignore[reportUnknownVariableType, reportUnknownArgumentType]
+    description = fields.get("description")
+    if not isinstance(description, str) or not description.strip():
+        raise TaggerReplyError(f"the reply has no description: {text[:200]!r}")
+    raw_tags = fields.get("tags")
+    if isinstance(raw_tags, str):
+        # Some models give one comma-separated string.
+        raw_tags = raw_tags.split(",")
+    if not isinstance(raw_tags, list):
+        raise TaggerReplyError(f"the reply has no list of tags: {text[:200]!r}")
+    return Tagging(
+        description=_sentence(description),
+        tags=clean_tags(t for t in raw_tags if isinstance(t, str)),  # pyright: ignore[reportUnknownVariableType]
+    )
+
+
+def clean_tags(tags: Any) -> tuple[str, ...]:
+    """`tags` lowercased and trimmed, with inner spaces collapsed and a leading `#`
+    dropped, without empty, overlong or repeated ones, at most `MAX_TAGS`."""
+    kept: dict[str, None] = {}
+    for tag in tags:
+        cleaned = " ".join(str(tag).lower().split()).lstrip("#").strip(" .,;:")
+        if cleaned and len(cleaned) <= MAX_TAG_CHARS:
+            kept.setdefault(cleaned)
+        if len(kept) == MAX_TAGS:
+            break
+    return tuple(kept)
+
+
+def _sentence(text: str) -> str:
+    text = " ".join(text.split())
+    if len(text) <= MAX_DESCRIPTION_CHARS:
+        return text
+    cut = text[: MAX_DESCRIPTION_CHARS - 1].rsplit(" ", 1)[0]
+    return f"{cut}…"
+
+
+def encode(picture: Picture) -> bytes:
+    """`picture` as a JPEG whose long edge is at most `IMAGE_LONG_EDGE_PX`."""
+    image = Image.fromarray(picture, "RGB")
+    image.thumbnail((IMAGE_LONG_EDGE_PX, IMAGE_LONG_EDGE_PX), Image.Resampling.LANCZOS)
+    out = io.BytesIO()
+    image.save(out, "JPEG", quality=JPEG_QUALITY)
+    return out.getvalue()
+
+
+class OllamaTagger:
+    """`model` on the Ollama server at `url`, e.g. `http://ollama:11434`. Before its
+    first caption it checks the server has the model, and pulls it if not."""
+
+    def __init__(
+        self, url: str, model: str, generate_timeout_s: float = GENERATE_TIMEOUT_S
+    ) -> None:
+        self._url = url.rstrip("/")
+        self._model = model
+        self._generate_timeout_s = generate_timeout_s
+        self._ready = False
+
+    @property
+    def model(self) -> str:
+        return self._model
+
+    def tag(self, picture: Picture, people: Sequence[str] = ()) -> Tagging:
+        self.ensure_model()
+        answer = self._call(
+            "/api/generate",
+            {
+                "model": self._model,
+                "prompt": prompt(people),
+                "images": [base64.b64encode(encode(picture)).decode("ascii")],
+                "format": REPLY_SCHEMA,
+                "stream": False,
+                # The same photo should get the same caption each time.
+                "options": {"temperature": 0},
+            },
+            self._generate_timeout_s,
+        )
+        response = answer.get("response")
+        if not isinstance(response, str):
+            raise TaggerReplyError(f"Ollama's answer has no response: {str(answer)[:200]}")
+        return parse_reply(response)
+
+    def has_model(self) -> bool:
+        """Whether the server has the model. Raises `TaggerUnavailableError`."""
+        answer = self._call("/api/tags", None, REQUEST_TIMEOUT_S)
+        models: object = answer.get("models")
+        names: set[str] = set()
+        for entry in models if isinstance(models, list) else []:  # pyright: ignore[reportUnknownVariableType]
+            if isinstance(entry, dict):
+                names.add(str(entry.get("name")))  # pyright: ignore[reportUnknownMemberType, reportUnknownArgumentType]
+        # `moondream` is `moondream:latest` to the server.
+        wanted = self._model if ":" in self._model else f"{self._model}:latest"
+        return wanted in names or self._model in names
+
+    def ensure_model(self) -> None:
+        """Pull the model if the server doesn't have it; once per tagger."""
+        if self._ready:
+            return
+        if not self.has_model():
+            log.info("Ollama doesn't have %s; pulling it (once, 1 to 4 GB)", self._model)
+            started = time.monotonic()
+            answer = self._call(
+                "/api/pull", {"model": self._model, "stream": False}, PULL_TIMEOUT_S
+            )
+            if answer.get("status") != "success":
+                raise TaggerError(f"Ollama couldn't pull {self._model}: {str(answer)[:200]}")
+            log.info("Pulled %s in %.0f s", self._model, time.monotonic() - started)
+        self._ready = True
+
+    def _call(self, path: str, body: dict[str, Any] | None, timeout_s: float) -> dict[str, Any]:
+        url = f"{self._url}{path}"
+        request = urllib.request.Request(
+            url,
+            data=None if body is None else json.dumps(body).encode(),
+            headers={"Content-Type": "application/json"},
+            method="GET" if body is None else "POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=timeout_s) as response:
+                raw: bytes = response.read()
+        except urllib.error.HTTPError as e:
+            detail = e.read().decode(errors="replace")[:200]
+            raise TaggerReplyError(f"Ollama answered {e.code} to {path}: {detail}") from None
+        except (urllib.error.URLError, OSError) as e:
+            # Refused, unresolvable, or timed out (TimeoutError is an OSError).
+            reason = e.reason if isinstance(e, urllib.error.URLError) else e
+            if isinstance(reason, TimeoutError):
+                reason = f"no answer within {timeout_s:g} s"
+            raise TaggerUnavailableError(
+                f"Ollama at {self._url} can't be reached: {reason}"
+            ) from None
+        try:
+            answer: object = json.loads(raw)
+        except json.JSONDecodeError:
+            raise TaggerReplyError(f"Ollama's answer to {path} isn't JSON: {raw[:200]!r}") from None
+        if not isinstance(answer, dict):
+            raise TaggerReplyError(f"Ollama's answer to {path} isn't an object: {raw[:200]!r}")
+        return answer  # pyright: ignore[reportUnknownVariableType]
+
+
+FAKE_COLOURS = {
+    "red": (200, 40, 40),
+    "green": (40, 160, 60),
+    "blue": (40, 80, 200),
+    "yellow": (220, 200, 40),
+    "white": (235, 235, 235),
+    "black": (20, 20, 20),
+    "grey": (128, 128, 128),
+}
+"""The fake's palette: it tags a picture with the nearest to its mean colour."""
+
+
+class FakeTagger:
+    """Tags every picture `fake` and the colour nearest its mean, and describes it by
+    that colour and the people named, so the same picture always gets the same
+    answer and differently coloured ones different answers (dev-environment §6)."""
+
+    def __init__(self, model: str = "fake") -> None:
+        self._model = model
+
+    @property
+    def model(self) -> str:
+        return self._model
+
+    def tag(self, picture: Picture, people: Sequence[str] = ()) -> Tagging:
+        mean = picture.reshape(-1, 3).mean(axis=0)
+        colour = min(
+            FAKE_COLOURS,
+            key=lambda name: float(np.sum((mean - np.array(FAKE_COLOURS[name])) ** 2)),
+        )
+        names = [name.strip() for name in people if name.strip()]
+        who = f" with {_listed(names)}" if names else ""
+        return Tagging(
+            description=f"A mostly {colour} photo{who}.",
+            tags=clean_tags(["fake", colour, *(["people"] if names else [])]),
+        )
