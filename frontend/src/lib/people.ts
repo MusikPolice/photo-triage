@@ -1,7 +1,7 @@
 /** The People page (plan §6.9 step 3): cluster cards to name, merge and split, the
  * people named so far, and what the page needs to work them out. */
 
-import { getJson, postJson } from "./api";
+import { ApiError, getJson, postJson } from "./api";
 import { isShortcut, type KeyEvent } from "./confirm";
 import type { components } from "./api-types";
 
@@ -162,6 +162,41 @@ export class SuggestionSearches {
 /** The page's message when the search finds no other card. */
 export function noneAlike(name: string): string {
   return `No other cards look like ${name}.`;
+}
+
+/** A suggested card's faces to judge, or null if it has none left: the worker
+ * re-clustered while the user answered, and moved them to another card or a person
+ * (#256). Other failures fall back to the faces the card had when it was found. */
+export async function suggestedFaces(
+  card: ClusterCard,
+  load: (cardId: number) => Promise<number[]> = getClusterFaces,
+): Promise<number[] | null> {
+  try {
+    const ids = await load(card.id);
+    return ids.length > 0 ? ids : null;
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return null;
+    return [...card.face_ids];
+  }
+}
+
+/** Where the dialog is among the suggestions, leaving out those found to have
+ * changed: `at` counting from 1, of how many. */
+export function suggestionPlace(
+  at: number,
+  count: number,
+  changed: ReadonlySet<number>,
+): { at: number; of: number } {
+  let before = 0;
+  for (const index of changed) if (index < at) before += 1;
+  return { at: at - before + 1, of: count - changed.size };
+}
+
+/** The page's note for the suggested cards skipped because they had changed. */
+export function changedNote(count: number): string {
+  if (count === 0) return "";
+  const groups = count === 1 ? "1 group" : `${String(count)} groups`;
+  return `${groups} changed while you were answering.`;
 }
 
 /** Rename the person; a name someone else has merges them into that person. */

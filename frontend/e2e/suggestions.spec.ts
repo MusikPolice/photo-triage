@@ -167,3 +167,34 @@ test("with nothing alike the modal closes and says so; Skip stops waiting", asyn
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.getByText(`No other cards look like ${later}.`)).toHaveCount(0);
 });
+
+test("a suggested card the worker emptied meanwhile is skipped, not shown empty", async ({
+  page,
+  request,
+}, info) => {
+  const person = `Suggested changed ${info.project.name}`;
+  const page1 = (await (await request.get("/api/faces/clusters")).json()) as { clusters: Card[] };
+  const [kept, emptied] = page1.clusters.filter((card) => card.size === 1).slice(1, 3);
+  if (kept === undefined || emptied === undefined) throw new Error("Too few groups of one face");
+  // Re-clustering moved the faces of one card elsewhere, so the backend has none left
+  // for it; another card went away altogether, so the backend answers 404 (#256).
+  const gone = { id: 2 ** 30, size: 1, face_ids: emptied.face_ids };
+  const suggested = [kept, emptied, gone].map((card, n) => ({ card, similarity: 0.5 - n / 10 }));
+  await page.route("**/api/people/*/suggestions", (route) => route.fulfill({ json: suggested }));
+  await page.route(`**/api/faces/clusters/${String(emptied.id)}/faces?*`, (route) =>
+    route.fulfill({ json: [] }),
+  );
+
+  await page.goto("/");
+  await page.locator("header").getByRole("link", { name: "People" }).click();
+  await expect(page.getByText(/groups? of faces to name/)).toBeVisible();
+  await nameFirstSingle(page, person);
+
+  const dialog = page.getByRole("dialog", { name: `Is this also ${person}?` });
+  await expect(dialog.getByText("1 of 3")).toBeVisible();
+  await expect(dialog.locator("img")).toHaveJSProperty("complete", true);
+  await dialog.getByRole("button", { name: /^Skip/ }).click();
+
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText("2 groups changed while you were answering.")).toBeVisible();
+});

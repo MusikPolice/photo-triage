@@ -14,8 +14,11 @@ import {
   suggestionKey,
   undoSuggestion,
   nearestName,
+  changedNote,
   noneAlike,
   SuggestionSearches,
+  suggestedFaces,
+  suggestionPlace,
   personFromSearch,
   personHref,
   selectedOn,
@@ -27,6 +30,7 @@ import {
   type FaceSelection,
   type PersonSummary,
 } from "../src/lib/people";
+import { ApiError } from "../src/lib/api";
 
 const PEOPLE: PersonSummary[] = [
   { id: 1, name: "Sam Rivera", face_count: 40, recognised: true },
@@ -300,5 +304,42 @@ describe("waiting for suggestions (#249)", () => {
 
   it("says when no other card looks like them", () => {
     expect(noneAlike("Ada")).toBe("No other cards look like Ada.");
+  });
+});
+
+describe("a suggested card the worker changed (#256)", () => {
+  const card: ClusterCard = { id: 7, size: 2, face_ids: [3, 4] };
+
+  it("gives the card's faces to judge as they are now", async () => {
+    expect(await suggestedFaces(card, () => Promise.resolve([4, 9]))).toEqual([4, 9]);
+  });
+
+  it("finds no faces left when the card is empty", async () => {
+    expect(await suggestedFaces(card, () => Promise.resolve([]))).toBeNull();
+  });
+
+  it("finds no faces left when the card is gone", async () => {
+    const gone = () => Promise.reject(new ApiError("GET", "/faces/clusters/7/faces", 404));
+    expect(await suggestedFaces(card, gone)).toBeNull();
+  });
+
+  it("falls back to the faces it had on any other failure", async () => {
+    const down = () => Promise.reject(new ApiError("GET", "/faces/clusters/7/faces", 500));
+    expect(await suggestedFaces(card, down)).toEqual([3, 4]);
+    expect(await suggestedFaces(card, () => Promise.reject(new TypeError("offline")))).toEqual([
+      3, 4,
+    ]);
+  });
+
+  it("leaves changed cards out of the count, as if they weren't asked", () => {
+    expect(suggestionPlace(2, 5, new Set())).toEqual({ at: 3, of: 5 });
+    expect(suggestionPlace(3, 5, new Set([2]))).toEqual({ at: 3, of: 4 });
+    expect(suggestionPlace(1, 5, new Set([3]))).toEqual({ at: 2, of: 4 });
+  });
+
+  it("says how many groups changed", () => {
+    expect(changedNote(0)).toBe("");
+    expect(changedNote(1)).toBe("1 group changed while you were answering.");
+    expect(changedNote(2)).toBe("2 groups changed while you were answering.");
   });
 });
