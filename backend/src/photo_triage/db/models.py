@@ -257,6 +257,10 @@ class Face(Base):
         ),
         # A candidate person's faces, for clearing them when the person goes.
         sa.Index("ix_faces_candidate_person_id", "candidate_person_id"),
+        # A cluster's faces whatever their person, for the foreign key: deleting a
+        # cluster sets its faces' `cluster_id` to null, and without this SQLite scans
+        # every face for each cluster deleted (129 s for 6,000 clusters, #257).
+        sa.Index("ix_faces_cluster_id", "cluster_id"),
         # The confirmation queue: the faces with a candidate, the most alike first.
         sa.Index(
             "ix_faces_person_id_rejected_at_candidate_similarity_candidate_person_id",

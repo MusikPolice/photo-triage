@@ -25,12 +25,20 @@ worked out again on every run. Faces with a person, however they got it (by hand
 from a file, by recognition before), are never changed. Similarities
 are computed a block of faces at a time, so memory stays at `BLOCK_ROWS` by the
 labelled faces.
+
+The results are written in batches, each its own short transaction
+(`WRITE_BATCH_ITEMS`, `WRITE_BATCH_FACES`), so the API and the worker's heartbeat
+never wait long for the database's one write lock (#257). Each batch leaves alone a
+face someone gave a person, or marked "not a face", since the faces were read. A
+run stopped between batches has written some faces; the next run finds the rest,
+since it looks only at faces with no person.
 """
 
 import datetime as dt
 import logging
 from collections import defaultdict
 from dataclasses import dataclass
+from typing import cast
 
 import numpy as np
 import sqlalchemy as sa
@@ -54,6 +62,15 @@ NEIGHBOURS = 5
 """Labelled faces each face's vote is taken among."""
 BLOCK_ROWS = 256
 """Unassigned faces compared at once: 20 MB against 20,000 labelled faces."""
+
+WRITE_BATCH_ITEMS = 200
+"""Items whose faces one transaction gives people. Queuing each item's file write
+takes about 2 ms on the real library, so a batch holds the write lock for about
+0.5 s, well inside the 5 s another connection waits (`BUSY_TIMEOUT_MS`). In one
+transaction, 11,529 items held it for 22 s and answers on the People page failed."""
+
+WRITE_BATCH_FACES = 2000
+"""Faces whose candidate one transaction changes: a single-row update each."""
 
 
 @dataclass(frozen=True)
@@ -126,7 +143,13 @@ def recognize(
             )
         ).all()
         unassigned_rows = session.execute(
-            sa.select(Face.id, Face.embedding, Face.candidate_person_id, Face.candidate_similarity)
+            sa.select(
+                Face.id,
+                Face.item_id,
+                Face.embedding,
+                Face.candidate_person_id,
+                Face.candidate_similarity,
+            )
             .where(
                 Face.person_id.is_(None),
                 Face.embedding.is_not(None),
@@ -147,6 +170,7 @@ def recognize(
     matches = best_matches(faces, labelled, people)
 
     assign: dict[int, int] = {}
+    item_of = {row.id: row.item_id for row in unassigned_rows}
     candidates: dict[int, tuple[int | None, float | None]] = {}
     for row, found in zip(unassigned_rows, matches, strict=True):
         match = None if found is not None and (row.id, found.person_id) in declined else found
@@ -159,35 +183,25 @@ def recognize(
         if (row.candidate_person_id, row.candidate_similarity) != wanted:
             candidates[row.id] = wanted
 
-    with sessions.begin() as session:
-        if assign:
-            session.execute(
-                sa.update(Face),
-                [
-                    {
-                        "id": face_id,
-                        "person_id": person_id,
-                        "assigned_by": FaceAssignment.RECOGNITION,
-                        "actor": None,
-                        "candidate_person_id": None,
-                        "candidate_similarity": None,
-                    }
-                    for face_id, person_id in assign.items()
-                ],
+    by_item: dict[int, list[int]] = defaultdict(list)
+    for face_id in assign:
+        by_item[item_of[face_id]].append(face_id)
+    items = list(by_item)
+    assigned = 0
+    for start in range(0, len(items), WRITE_BATCH_ITEMS):
+        batch = items[start : start + WRITE_BATCH_ITEMS]
+        faces_in = [face_id for item_id in batch for face_id in by_item[item_id]]
+        with sessions.begin() as session:
+            given = _assign(session, {face_id: assign[face_id] for face_id in faces_in})
+            assigned += len(given)
+            queue_people_writes(
+                session, queue, sorted({item_of[f] for f in given}), actor=None, now=now
             )
-        if candidates:
-            session.execute(
-                sa.update(Face),
-                [
-                    {"id": face_id, "candidate_person_id": p, "candidate_similarity": s}
-                    for face_id, (p, s) in candidates.items()
-                ],
-            )
-        if assign:
-            items = session.scalars(
-                sa.select(Face.item_id).where(Face.id.in_(list(assign))).distinct()
-            ).all()
-            queue_people_writes(session, queue, items, actor=None, now=now)
+    changes = list(candidates.items())
+    for start in range(0, len(changes), WRITE_BATCH_FACES):
+        with sessions.begin() as session:
+            _mark(session, changes[start : start + WRITE_BATCH_FACES])
+    with sessions() as session:
         marked = session.scalar(
             sa.select(sa.func.count())
             .select_from(Face)
@@ -195,7 +209,7 @@ def recognize(
         )
     result = Recognition(
         faces=len(unassigned_rows),
-        assigned=len(assign),
+        assigned=assigned,
         candidates=marked or 0,
         changed=bool(assign or candidates),
     )
@@ -206,6 +220,63 @@ def recognize(
         result.candidates,
     )
     return result
+
+
+_FACES = cast(sa.Table, Face.__table__)
+"""The table itself: an update by `bindparam` with extra conditions is Core's."""
+
+_STILL_UNLABELLED = (
+    _FACES.c.id == sa.bindparam("face_id"),
+    _FACES.c.person_id.is_(None),
+    _FACES.c.rejected_at.is_(None),
+)
+"""A face still with no person and not marked "not a face", as when it was read."""
+
+
+def _assign(session: Session, assign: dict[int, int]) -> list[int]:
+    """Give the faces their people, leaving out any labelled since they were read.
+    Returns the faces given one."""
+    if not assign:
+        return []
+    session.execute(
+        sa.update(_FACES)
+        .where(*_STILL_UNLABELLED)
+        .values(
+            person_id=sa.bindparam("person"),
+            assigned_by=FaceAssignment.RECOGNITION,
+            actor=None,
+            candidate_person_id=None,
+            candidate_similarity=None,
+        ),
+        [{"face_id": face_id, "person": person_id} for face_id, person_id in assign.items()],
+    )
+    return list(
+        session.scalars(
+            sa.select(Face.id).where(
+                Face.id.in_(list(assign)),
+                Face.assigned_by == FaceAssignment.RECOGNITION,
+                Face.actor.is_(None),
+            )
+        )
+    )
+
+
+def _mark(session: Session, changes: list[tuple[int, tuple[int | None, float | None]]]) -> None:
+    """Set the faces' candidates, leaving out any labelled since they were read."""
+    if not changes:
+        return
+    session.execute(
+        sa.update(_FACES)
+        .where(*_STILL_UNLABELLED)
+        .values(
+            candidate_person_id=sa.bindparam("candidate"),
+            candidate_similarity=sa.bindparam("similarity"),
+        ),
+        [
+            {"face_id": face_id, "candidate": person, "similarity": similarity}
+            for face_id, (person, similarity) in changes
+        ],
+    )
 
 
 def _stack(blobs: list[bytes | None]) -> NDArray[np.float32]:
