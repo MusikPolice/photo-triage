@@ -18,9 +18,11 @@ from test_embeddings import Pipeline
 
 from photo_triage.api.app import create_app
 from photo_triage.db.models import (
+    ConfirmAnswer,
     Face,
     FaceAssignment,
     FaceCluster,
+    FaceConfirmation,
     FaceSource,
     Item,
     Job,
@@ -423,3 +425,35 @@ def test_a_face_labelled_between_batches_is_left_as_labelled(
     with Session(migrated) as session:
         written = set(session.scalars(sa.select(MetadataWrite.item_id)))
     assert written == {faces.get(f).item_id for f in near[:3]}
+
+
+def test_a_no_answered_between_batches_is_kept(
+    faces: Faces, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(recognize_module, "WRITE_BATCH_ITEMS", 2)
+    monkeypatch.setattr(recognize_module, "WRITE_BATCH_FACES", 2)
+    ada, _, near, borderline = _batched(faces)
+    declined, unmarked = near[-1], borderline[-1]
+
+    def answer_no() -> None:
+        # Answered no while recognition works: it read the answers before this (#261).
+        with Session(migrated) as session, session.begin():
+            session.add_all(
+                FaceConfirmation(
+                    face_id=face_id,
+                    person_id=ada,
+                    answer=ConfirmAnswer.NO,
+                    actor="someone",
+                    decided_at=NOW,
+                )
+                for face_id in (declined, unmarked)
+            )
+
+    sessions = _Between(migrated, 2, answer_no)
+    done = recognize(sessions, JobQueue(lambda: NOW), THRESHOLD, BORDERLINE, NOW)  # pyright: ignore[reportArgumentType]
+
+    assert done.assigned == 4
+    assert {faces.get(f).person_id for f in near[:-1]} == {ada}
+    assert faces.get(declined).person_id is None
+    assert faces.get(unmarked).candidate_person_id is None
+    assert {faces.get(f).candidate_person_id for f in borderline[:-1]} == {ada}

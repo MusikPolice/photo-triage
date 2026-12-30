@@ -18,9 +18,10 @@ its similarity to the nearest of their faces.
 - Below, it has neither.
 
 A face answered no for a person in the confirmation queue is never given that
-person, nor marked with them again. A person with "Don't recognise" on
-(`recognition_off_at`) is left out: their faces don't vote, so no face is given
-them or marked with them, and their old candidates are cleared. Candidates are
+person, nor marked with them again, even when the No comes while a run is under
+way. A person with "Don't recognise" on (`recognition_off_at`) is left out: their
+faces don't vote, so no face is given them or marked with them, and their old
+candidates are cleared. Candidates are
 worked out again on every run. Faces with a person, however they got it (by hand,
 from a file, by recognition before), are never changed. Similarities
 are computed a block of faces at a time, so memory stays at `BLOCK_ROWS` by the
@@ -233,6 +234,17 @@ _STILL_UNLABELLED = (
 """A face still with no person and not marked "not a face", as when it was read."""
 
 
+def _not_declined(person: str) -> sa.ColumnElement[bool]:
+    """No standing No for the face and the person bound as `person`, however recently
+    it was answered: the No answers read at the start may be out of date (#261)."""
+    return ~sa.exists().where(
+        FaceConfirmation.face_id == _FACES.c.id,
+        FaceConfirmation.person_id == sa.bindparam(person),
+        FaceConfirmation.answer == ConfirmAnswer.NO,
+        FaceConfirmation.undone_at.is_(None),
+    )
+
+
 def _assign(session: Session, assign: dict[int, int]) -> list[int]:
     """Give the faces their people, leaving out any labelled since they were read.
     Returns the faces given one."""
@@ -240,7 +252,7 @@ def _assign(session: Session, assign: dict[int, int]) -> list[int]:
         return []
     session.execute(
         sa.update(_FACES)
-        .where(*_STILL_UNLABELLED)
+        .where(*_STILL_UNLABELLED, _not_declined("person"))
         .values(
             person_id=sa.bindparam("person"),
             assigned_by=FaceAssignment.RECOGNITION,
@@ -267,7 +279,7 @@ def _mark(session: Session, changes: list[tuple[int, tuple[int | None, float | N
         return
     session.execute(
         sa.update(_FACES)
-        .where(*_STILL_UNLABELLED)
+        .where(*_STILL_UNLABELLED, _not_declined("candidate"))
         .values(
             candidate_person_id=sa.bindparam("candidate"),
             candidate_similarity=sa.bindparam("similarity"),
