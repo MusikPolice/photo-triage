@@ -12,7 +12,9 @@ captions every item with the app's tagger (`photo_triage.ml.tagger`: the same
 prompt, picture size and schema), in a fresh Ollama container of the pinned image
 capped at `CPUS` CPUs, as on the NUC (plan §6.11), with the dev Ollama's models
 volume, so a model is pulled once. Its answers are saved as they come, in
-`DIR/results/`, so an interrupted run picks up where it stopped.
+`DIR/results/`, so an interrupted run picks up where it stopped. `--gpu` gives the
+container the host's NVIDIA GPU (Docker Desktop's WSL passthrough), to see what a
+desktop with a graphics card could take on; its answers go in `DIR/results-gpu/`.
 
 It prints, per model, numbers only, for the PR: answers and failures, the time to
 load the model, the median seconds per item, items per minute and the container's
@@ -40,6 +42,7 @@ import statistics
 import subprocess
 import sys
 import time
+import urllib.request
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -241,14 +244,14 @@ def docker(*args: str) -> str:
     ).stdout.strip()
 
 
-def fresh_container(memory: str) -> OllamaTagger | None:
+def fresh_container(memory: str, gpu: bool) -> OllamaTagger | None:
     """A new bake-off container (so its peak memory is this model's), once it answers.
     Without llama-server's prompt cache, as `docker/ollama.yaml` runs it."""
     subprocess.run(["docker", "rm", "-f", CONTAINER], capture_output=True, check=False)
     docker(
         "run", "-d", "--name", CONTAINER, "--cpus", str(CPUS), "--memory", memory,
         "-e", "LLAMA_ARG_CACHE_RAM=0", "-p", f"127.0.0.1:{PORT}:11434",
-        "-v", f"{VOLUME}:/root/.ollama", ollama_image(),
+        "-v", f"{VOLUME}:/root/.ollama", *(["--gpus", "all"] if gpu else []), ollama_image(),
     )  # fmt: skip
     probe = OllamaTagger(f"http://127.0.0.1:{PORT}", "probe")
     for _ in range(60):
@@ -274,14 +277,19 @@ def runner_peak_bytes() -> int:
 
 
 def run_model(
-    model: str, sampled: list[Sampled], found: dict[int, np.ndarray], out: Path, memory: str
+    model: str,
+    sampled: list[Sampled],
+    found: dict[int, np.ndarray],
+    out: Path,
+    memory: str,
+    gpu: bool,
 ) -> dict:
-    file = out / "results" / f"{model.replace(':', '_')}.json"
+    file = out / ("results-gpu" if gpu else "results") / f"{model.replace(':', '_')}.json"
     file.parent.mkdir(parents=True, exist_ok=True)
     result: dict = json.loads(file.read_text()) if file.exists() else {"model": model, "items": {}}
     left = [s for s in sampled if str(s.position) not in result["items"]]
     if left:
-        if fresh_container(memory) is None:
+        if fresh_container(memory, gpu) is None:
             sys.exit(f"The bake-off Ollama didn't answer on port {PORT}")
         tagger = OllamaTagger(f"http://127.0.0.1:{PORT}", model, generate_timeout_s=TIMEOUT_S)
         print(f"{model}: pulling if needed, then {len(left)} items", flush=True)
@@ -291,6 +299,8 @@ def run_model(
         with contextlib.suppress(TaggerError):
             tagger.tag(found[left[0].position][:64, :64])
         result["load_s"] = round(time.monotonic() - started, 1)
+        if gpu:
+            result["on_gpu"] = on_gpu(model)
         for n, s in enumerate(left, 1):
             started = time.monotonic()
             try:
@@ -312,13 +322,25 @@ def run_model(
     return result
 
 
-def summary(results: list[dict]) -> str:
+def on_gpu(model: str) -> float:
+    """How much of the loaded model is in the GPU's memory, from Ollama's `/api/ps`: 1.0
+    when it all fits, less when the rest runs on the CPU."""
+    with urllib.request.urlopen(f"http://127.0.0.1:{PORT}/api/ps", timeout=10) as reply:
+        loaded = json.load(reply)["models"]
+    for m in loaded:
+        if m["name"] == model or m["name"] == f"{model}:latest":
+            return round(m["size_vram"] / m["size"], 2)
+    return 0.0
+
+
+def summary(results: list[dict], gpu: bool) -> str:
+    hardware = f"{CPUS} CPUs and the GPU" if gpu else f"{CPUS} CPUs"
     lines = [
-        f"{len(results[0]['items'])} items, {CPUS} CPUs, Ollama {ollama_image().split(':')[-1]}",
+        f"{len(results[0]['items'])} items, {hardware}, Ollama {ollama_image().split(':')[-1]}",
         "",
         "| Model | Answers | Failures | Load (s) | Median s/item | Items/min | Runner peak "
-        "| Container peak |",
-        "|---|---|---|---|---|---|---|---|",
+        "| Container peak | On GPU |",
+        "|---|---|---|---|---|---|---|---|---|",
     ]
     for r in results:
         items = r["items"].values()
@@ -330,7 +352,10 @@ def summary(results: list[dict]) -> str:
         runner = r.get("runner_peak_bytes", 0) / 2**30
         lines.append(
             f"| {r['model']} | {len(seconds) - failures} | {failures} | {r.get('load_s', '?')} "
-            f"| {median:.1f} | {per_min:.1f} | {runner:.1f} GB | {peak:.1f} GB |"
+            f"| {median:.1f} | {per_min:.1f} | {runner:.1f} GB | {peak:.1f} GB "
+            f"| {r['on_gpu']:.0%} |"
+            if "on_gpu" in r
+            else f"| {median:.1f} | {per_min:.1f} | {runner:.1f} GB | {peak:.1f} GB | - |"
         )
     return "\n".join(lines)
 
@@ -436,6 +461,7 @@ def main() -> None:
     parser.add_argument(
         "--memory", default=MEMORY_CAP, help="the container's memory cap, as docker takes it"
     )
+    parser.add_argument("--gpu", action="store_true", help="give the container the NVIDIA GPU")
     parser.add_argument("--tally", type=Path, help="print a tally copied from the page")
     args = parser.parse_args()
     if args.tally:
@@ -450,11 +476,12 @@ def main() -> None:
     ), flush=True)  # fmt: skip
     found = pictures(sampled, args.library, out)
     results = [
-        run_model(m.strip(), sampled, found, out, args.memory) for m in args.models.split(",")
+        run_model(m.strip(), sampled, found, out, args.memory, args.gpu)
+        for m in args.models.split(",")
     ]
     page = write_page(sampled, results, out, args.page)
     print()
-    print(summary(results))
+    print(summary(results, args.gpu))
     print(f"\nThe page: {page}")
 
 
