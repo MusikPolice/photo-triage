@@ -21,6 +21,9 @@ model's caption and tags, in a shuffled order and unnamed, to pick the best of;
 it keeps the choices in the browser and shows the tally, which `--tally FILE` (the
 tally copied from the page) prints again for the PR.
 
+A later round, of other models against the same sample, keeps the first page with
+`--page round2.html`; each set of models keeps its own choices.
+
 DIR defaults to ~/.cache/photo-triage/dry-run/tag-bakeoff, outside the repo. It
 writes only there, and removes only the bake-off container it starts.
 """
@@ -328,7 +331,7 @@ def summary(results: list[dict]) -> str:
     return "\n".join(lines)
 
 
-def write_page(sampled: list[Sampled], results: list[dict], out: Path) -> Path:
+def write_page(sampled: list[Sampled], results: list[dict], out: Path, name: str) -> Path:
     rng = np.random.default_rng(SEED)
     rows: list[str] = []
     for s in sampled:
@@ -361,7 +364,7 @@ def write_page(sampled: list[Sampled], results: list[dict], out: Path) -> Path:
             f"{''.join(cells)}</div></section>"
         )
     models = json.dumps([r["model"] for r in results])
-    page = out / "index.html"
+    page = out / name
     page.write_text(PAGE.replace("ROWS", "\n".join(rows)).replace("MODELS", models))
     return page
 
@@ -385,7 +388,7 @@ background:#efe}.answer p{margin:4px 0}.tags{color:#666}.error{color:#b33}.time{
 <pre id=tally></pre></div>
 ROWS
 <script>
-const models = MODELS, key = "tag-bakeoff";
+const models = MODELS, key = "tag-bakeoff:" + models.join(",");
 let saved = {};
 try { saved = JSON.parse(localStorage.getItem(key) || "{}"); } catch {}
 for (const [name, value] of Object.entries(saved)) {
@@ -423,6 +426,9 @@ def main() -> None:
     parser.add_argument("--models", default=",".join(MODELS))
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT)
     parser.add_argument("--library", type=Path, default=DEFAULT_LIBRARY)
+    parser.add_argument(
+        "--page", default="index.html", help="the page's file name in DIR, for another round"
+    )
     parser.add_argument("--tally", type=Path, help="print a tally copied from the page")
     args = parser.parse_args()
     if args.tally:
@@ -437,7 +443,7 @@ def main() -> None:
     ), flush=True)  # fmt: skip
     found = pictures(sampled, args.library, out)
     results = [run_model(m.strip(), sampled, found, out) for m in args.models.split(",")]
-    page = write_page(sampled, results, out)
+    page = write_page(sampled, results, out, args.page)
     print()
     print(summary(results))
     print(f"\nThe page: {page}")
