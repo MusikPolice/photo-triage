@@ -2,7 +2,7 @@
 model tier, #266): its reply parses into a description and some tags.
 
 Needs Ollama answering at `OLLAMA_URL` (default here `http://localhost:11434`, as
-`just dev` runs it). It pulls `OLLAMA_MODEL` (default `moondream`) if missing.
+`just dev` runs it). It pulls `OLLAMA_MODEL` (default `gemma3:4b`) if missing.
 `just test-models`. Skips without Ollama.
 """
 

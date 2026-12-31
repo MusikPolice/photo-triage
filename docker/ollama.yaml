@@ -7,6 +7,12 @@ services:
     image: ollama/ollama:0.40.2
     volumes:
       - ollama:/root/.ollama
+    environment:
+      # Ollama's model runner (llama-server) keeps each request's prompt state in
+      # memory for reuse, up to 8 GB by default. Every photo is a new prompt, so it
+      # only grows: by about 178 MB a photo, past the cap below, until it swaps and
+      # slows tenfold (#267). Ollama has no setting for it; llama-server reads this.
+      LLAMA_ARG_CACHE_RAM: "0"
     logging:
       driver: json-file
       options:
@@ -15,4 +21,7 @@ services:
     restart: unless-stopped
     # Caps (plan §6.11), so the media server's other services keep running.
     cpus: 4
-    mem_limit: 4g
+    # gemma3:4b's runner peaked at 3.8 GB in the bake-off (#267). 4.2 GB leaves a
+    # little room for Ollama itself, and is about all the NUC (7.5 GB, ~4.7 GB free
+    # beside the media server) can give it at night beside the app and the worker.
+    mem_limit: 4200m

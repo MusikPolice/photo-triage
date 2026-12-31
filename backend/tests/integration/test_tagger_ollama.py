@@ -114,12 +114,26 @@ def test_a_picture_is_captioned_and_tagged(ollama: tuple[FakeOllama, str]) -> No
     assert body is not None
     assert body["model"] == "moondream"
     assert body["stream"] is False
+    assert body["think"] is False
     assert body["format"]["required"] == ["description", "tags"]
     assert "Tony" in body["prompt"]
     (image,) = body["images"]
     sent = Image.open(io.BytesIO(base64.b64decode(image)))
     assert sent.format == "JPEG"
     assert sent.size == (IMAGE_LONG_EDGE_PX, IMAGE_LONG_EDGE_PX * 3 // 4)
+
+
+def test_tags_that_are_a_labelled_persons_name_are_dropped(
+    ollama: tuple[FakeOllama, str],
+) -> None:
+    fake, url = ollama
+    fake.response = json.dumps(
+        {"description": "Suni Williams smiling.", "tags": ["Suni  Williams", "smiling", "suni"]}
+    )
+
+    tagging = OllamaTagger(url, "moondream").tag(PICTURE, ["Suni Williams"])
+
+    assert tagging == Tagging("Suni Williams smiling.", ("smiling", "suni"))
 
 
 def test_the_model_is_checked_once_not_before_every_picture(

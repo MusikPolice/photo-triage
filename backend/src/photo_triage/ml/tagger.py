@@ -117,7 +117,7 @@ class TaggerReplyError(TaggerError):
 class Tagger(Protocol):
     @property
     def model(self) -> str:
-        """The model's name, e.g. `moondream`, which the stage's version records."""
+        """The model's name, e.g. `gemma3:4b`, which the stage's version records."""
         ...
 
     def tag(self, picture: Picture, people: Sequence[str] = ()) -> Tagging:
@@ -195,6 +195,14 @@ def clean_tags(tags: Any) -> tuple[str, ...]:
 _SENTENCE_END = re.compile(r"[.!?][\"')]?(?=\s|$)")
 
 
+def without_names(tagging: Tagging, people: Sequence[str]) -> Tagging:
+    """`tagging` without tags that are a labelled person's name: the prompt asks for
+    none, but Gemma 3 adds them anyway (#267), and the names reach the file as people
+    already (plan §6.10)."""
+    names = {" ".join(name.lower().split()) for name in people}
+    return Tagging(tagging.description, tuple(t for t in tagging.tags if t not in names))
+
+
 def _sentence(text: str) -> str:
     """`text` with its spaces collapsed, at most `MAX_DESCRIPTION_CHARS`. Text the
     length limit cut off mid-sentence is trimmed to its last whole sentence."""
@@ -246,13 +254,16 @@ class OllamaTagger:
                 "stream": False,
                 # The same photo should get the same caption each time.
                 "options": {"temperature": 0, "num_predict": MAX_REPLY_TOKENS},
+                # A thinking model (Qwen3-VL) otherwise spends every token reasoning
+                # and answers nothing (#267).
+                "think": False,
             },
             self._generate_timeout_s,
         )
         response = answer.get("response")
         if not isinstance(response, str):
             raise TaggerReplyError(f"Ollama's answer has no response: {str(answer)[:200]}")
-        return parse_reply(response)
+        return without_names(parse_reply(response), people)
 
     def has_model(self) -> bool:
         """Whether the server has the model. Raises `TaggerUnavailableError`."""
