@@ -23,6 +23,7 @@ import os
 import signal
 import sys
 import threading
+import time
 from collections.abc import Mapping, Sequence
 from types import FrameType
 from typing import TYPE_CHECKING
@@ -55,6 +56,7 @@ from photo_triage.worker.state import observed_state
 if TYPE_CHECKING:
     from photo_triage.ml import ClipEmbedder
     from photo_triage.ml.faces import FaceModel
+    from photo_triage.ml.tagger import Tagger
 
 # Named, since `__name__` is "__main__" when run with `python -m`.
 logger = logging.getLogger("photo_triage.worker")
@@ -90,11 +92,13 @@ def main(
     stages: Mapping[str, ItemStage] | None = None,
     clip: "ClipEmbedder | None" = None,
     faces: "FaceModel | None" = None,
+    tagger: "Tagger | None" = None,
 ) -> int:
     """Runs the worker. For tests, `runners` replaces the stages from `build_runners`,
     and `stages` the item stages from `item_stages`. Passing `runners` alone leaves
     no item stages, so nothing is reconciled. `clip` replaces the CLIP model the
-    `clip` stage loads, and `faces` the face models the `faces` stage loads."""
+    `clip` stage loads, `faces` the face models the `faces` stage loads, and `tagger`
+    the Ollama model the `llm_tag` stage asks."""
     parser = argparse.ArgumentParser(prog="python -m photo_triage.worker")
     parser.add_argument("--once", action="store_true", help="run every ready job, then exit")
     commands = parser.add_subparsers(dest="command", metavar="COMMAND")
@@ -170,7 +174,16 @@ def main(
         try:
             with exclusive_lock(lock_path):
                 return run(
-                    settings, engine, queue, clock, runners, stages, clip, faces, once=args.once
+                    settings,
+                    engine,
+                    queue,
+                    clock,
+                    runners,
+                    stages,
+                    clip,
+                    faces,
+                    tagger,
+                    once=args.once,
                 )
         except LockHeldError:
             print(
@@ -192,6 +205,7 @@ def run(
     stages: Mapping[str, ItemStage],
     clip: "ClipEmbedder | None",
     faces: "FaceModel | None",
+    tagger: "Tagger | None",
     *,
     once: bool,
 ) -> int:
@@ -207,9 +221,23 @@ def run(
         clip = FakeClip(settings.clip_model)
     # Starts on the first read, and stops with the worker.
     exiftool = ExifTool()
+    # Here, not at the top: it would import NumPy before `limit_threads`.
+    from photo_triage.pipeline.tagging import TaggingLog
+
+    tagging_log = TaggingLog()
     worker = Worker(
         engine,
-        build_runners(settings, engine, queue, clock, exiftool, clip=clip, faces=faces)
+        build_runners(
+            settings,
+            engine,
+            queue,
+            clock,
+            exiftool,
+            clip=clip,
+            faces=faces,
+            tagger=tagger,
+            tagging_log=tagging_log,
+        )
         if runners is None
         else runners,
         queue=queue,
@@ -221,6 +249,7 @@ def run(
         layout_model=settings.clip_model,
         derived_dir=settings.derived_dir,
         purge_daily=True,
+        on_idle=[lambda: tagging_log.summarize(time.monotonic())],
     )
     # Real time, not `clock`: see `photo_triage.worker.heartbeat`.
     with exiftool, Heartbeat(engine, utc_now):

@@ -321,6 +321,11 @@ def test_the_registered_item_stages(settings: Settings) -> None:
             upstream=(Stage.SCAN, Stage.METADATA_READ, Stage.FRAMES, Stage.CLIP),
             settings_fingerprint="buffalo_l, 80px, score 0.6",
         ),
+        Stage.LLM_TAG: ItemStage(
+            code_version=1,
+            upstream=(Stage.SCAN, Stage.METADATA_READ, Stage.FRAMES, Stage.FACES),
+            settings_fingerprint="gemma3:4b",
+        ),
     }
 
 
@@ -328,6 +333,14 @@ def test_the_clip_model_is_part_of_the_clip_version(settings: Settings) -> None:
     other = settings.model_copy(update={"clip_model": "ViT-B-16"})
     assert item_stages(settings)[Stage.CLIP].version == "1+ViT-B-32"
     assert item_stages(other)[Stage.CLIP].version == "1+ViT-B-16"
+
+
+def test_the_ollama_model_is_part_of_the_tagging_version(settings: Settings) -> None:
+    other = settings.model_copy(update={"ollama_model": "qwen3-vl:8b-instruct"})
+    assert item_stages(settings)[Stage.LLM_TAG].version == "1+gemma3:4b"
+    assert item_stages(other)[Stage.LLM_TAG].version == "1+qwen3-vl:8b-instruct"
+    fake = settings.model_copy(update={"worker_fake_clip": True})
+    assert item_stages(fake)[Stage.LLM_TAG].version == "1+fake"
 
 
 def test_the_number_of_frames_is_part_of_the_frames_version(settings: Settings) -> None:

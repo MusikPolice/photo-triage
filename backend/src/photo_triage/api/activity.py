@@ -8,6 +8,7 @@ stream (`photo_triage.api.events`) pushes it to every open tab, read by an
 """
 
 import datetime as dt
+from collections.abc import Mapping
 from typing import Literal, cast
 
 import sqlalchemy as sa
@@ -25,11 +26,11 @@ from photo_triage.api.deps import (
     get_settings,
 )
 from photo_triage.api.feed import Feed
-from photo_triage.db.models import Item, Job, JobStats, JobStatus
+from photo_triage.db.models import Item, Job, JobStats, JobStatus, StageWait
 from photo_triage.eta import finish_at
 from photo_triage.pipeline.thumbnails import Thumbnail, thumbnail_path
 from photo_triage.settings import Settings
-from photo_triage.worker import controls, heartbeat, purge_schedule
+from photo_triage.worker import controls, heartbeat, purge_schedule, waits
 from photo_triage.worker.atlas_schedule import current_set
 from photo_triage.worker.clock import Clock
 from photo_triage.worker.layout_schedule import latest_version
@@ -68,6 +69,12 @@ class StageActivity(BaseModel):
     """Whether a job covers one item or the whole library."""
     paused: bool
     """Paused on its own, as opposed to with the whole worker."""
+    waiting: str | None = None
+    """Why the worker isn't claiming the stage's jobs for now, when something it needs
+    isn't answering (`llm_tag`: "Ollama at … can't be reached: …";
+    `photo_triage.worker.waits`). None when it isn't waiting."""
+    waiting_until_at: AwareDatetime | None = None
+    """When the worker tries the stage again, while `waiting`."""
     done: int
     total: int
     """Every job: done, pending, running, errored and parked."""
@@ -241,8 +248,12 @@ def read_activity(
     if running is None:
         running = read_running(session, stages)
     held = state.status != WorkerStatus.RUNNING and state.status != WorkerStatus.QUIET
+    stage_waits = waits.waiting(session, now)
     rows = [
-        _with_runs(settings, now, last_runs, _stage_activity(stage, counts, stage in paused))
+        _with_wait(
+            stage_waits,
+            _with_runs(settings, now, last_runs, _stage_activity(stage, counts, stage in paused)),
+        )
         for stage in stages
     ]
     ahead = work_ahead(rows, throughputs)
@@ -263,6 +274,14 @@ def read_activity(
         ],
         library_eta=None if held else library_eta(settings, now, ahead),
     )
+
+
+def _with_wait(stage_waits: Mapping[str, StageWait], row: StageActivity) -> StageActivity:
+    """Add why the stage is waiting, if it is."""
+    wait = stage_waits.get(row.stage)
+    if wait is None:
+        return row
+    return row.model_copy(update={"waiting": wait.reason, "waiting_until_at": wait.until_at})
 
 
 def _with_current(settings: Settings, running: Running, row: StageActivity) -> StageActivity:

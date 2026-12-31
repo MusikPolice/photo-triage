@@ -27,6 +27,12 @@ when no faces are left to find and they've changed since the last recognition
 (`photo_triage.worker.recognize_schedule`); and if it runs `face_clusters`, one
 after each `faces` or `recognize` job and each reconcile, likewise, once
 recognition is done (`photo_triage.worker.cluster_schedule`).
+
+A runner that raises `StageUnavailableError` (Ollama not answering, for `llm_tag`)
+has its job put back without counting an attempt, and its stage waits a while before
+the worker claims its jobs again (`photo_triage.worker.waits`). The other stages run
+meanwhile. Each time the worker goes idle after running jobs, it calls its `on_idle`
+hooks, such as the tagging summary.
 """
 
 import datetime as dt
@@ -34,7 +40,7 @@ import logging
 import threading
 import time
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -52,6 +58,7 @@ from photo_triage.worker import (
     layout_schedule,
     purge_schedule,
     recognize_schedule,
+    waits,
 )
 from photo_triage.worker.clock import Clock, Timer, utc_now
 from photo_triage.worker.queue import JobQueue, Stage
@@ -89,6 +96,7 @@ class Worker:
         layout_model: str | None = None,
         derived_dir: Path | None = None,
         purge_daily: bool = False,
+        on_idle: Sequence[Callable[[], None]] = (),
     ) -> None:
         """`clock` should be the queue's clock. `zone` is the one quiet hours and
         `scan_schedule` are in. `item_stages` are the stages to reconcile, whose
@@ -119,6 +127,8 @@ class Worker:
         self._purge_daily = purge_daily
         self._purge_checked_to: dt.datetime | None = None
         """No purge is due before this, unless a purge job is deleted."""
+        self._on_idle = tuple(on_idle)
+        self._ran_since_idle = False
 
     @property
     def state(self) -> WorkerState:
@@ -174,19 +184,28 @@ class Worker:
         self._queue_scheduled_walk()
         self._queue_purge()
         with self._sessions.begin() as session:
-            state = read_state(session, self._quiet_hours, self._zone, self._clock())
+            now = self._clock()
+            state = read_state(session, self._quiet_hours, self._zone, now)
             job = None
             if state.status == WorkerStatus.RUNNING:
-                stages = [stage for stage in self._runners if stage not in state.paused_stages]
+                held = state.paused_stages | waits.waiting(session, now).keys()
+                stages = [stage for stage in self._runners if stage not in held]
                 job = self._queue.claim(session, stages=stages)
         self._set_state(state)
         if job is None:
+            if self._ran_since_idle:
+                self._ran_since_idle = False
+                for hook in self._on_idle:
+                    hook()
             return False
+        self._ran_since_idle = True
 
         logger.debug("Running %s", _describe(job))
         started_s = self._timer()
         try:
             changed = self._runners[job.stage](job)
+        except waits.StageUnavailableError as exc:
+            self._wait(job, exc)
         except Exception as exc:
             self._record_failure(job, exc, self._timer() - started_s)
         else:
@@ -203,6 +222,8 @@ class Worker:
                     version=self._versions.get(job.stage),
                     output_changed=changed is not False,
                 )
+                if waits.clear(session, job.stage):
+                    logger.info("%s is running again", job.stage)
                 chained = self._chain(session, job)
                 if job.stage in layout_schedule.EMBEDDING_PIPELINE and self._queue_layout(session):
                     chained.append(Stage.LAYOUT)
@@ -242,6 +263,10 @@ class Worker:
             if not self.run_one():
                 self._summarize_if_due()
                 stop.wait(idle_poll_s)
+        if self._ran_since_idle:
+            self._ran_since_idle = False
+            for hook in self._on_idle:
+                hook()
         self._summarize()
 
     def _queue_scheduled_walk(self) -> None:
@@ -347,6 +372,22 @@ class Worker:
         if state != self._state:
             logger.info("%s", state.describe(self._zone))
             self._state = state
+
+    def _wait(self, job: Job, exc: waits.StageUnavailableError) -> None:
+        """Put the job back, and hold its stage for a while."""
+        now = self._clock()
+        with self._sessions.begin() as session:
+            self._queue.release(session, job.id)
+            wait = waits.wait(session, job.stage, str(exc), now)
+            first = wait.since_at == now
+            until_at = wait.until_at
+        log = logger.warning if first else logger.debug
+        log(
+            "%s is waiting until %s: %s",
+            job.stage,
+            until_at.isoformat().replace("+00:00", "Z"),
+            exc,
+        )
 
     def _record_failure(self, job: Job, exc: Exception, duration_s: float) -> None:
         with self._sessions.begin() as session:

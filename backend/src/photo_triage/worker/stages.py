@@ -2,7 +2,7 @@
 keeps current (plan §6.11).
 
 `walk`, `scan`, `metadata_read`, `frames`, `thumbnail`, `clip`, `quality`, `faces`,
-`layout` and `atlases` always run. `noop`
+`llm_tag`, `layout` and `atlases` always run. `noop`
 exists only when `WORKER_NOOP_STAGE` is on.
 
 Nothing here imports NumPy or ONNX Runtime until a job needs them, so the worker can
@@ -29,7 +29,9 @@ if TYPE_CHECKING:
     from photo_triage.ml import ClipEmbedder
     from photo_triage.ml.aesthetic import AestheticHead
     from photo_triage.ml.faces import FaceModel
+    from photo_triage.ml.tagger import Tagger
     from photo_triage.pipeline.junk import JunkDetector
+    from photo_triage.pipeline.tagging import TaggingLog
 
 logger = logging.getLogger(__name__)
 
@@ -116,6 +118,13 @@ def item_stages(settings: Settings) -> Mapping[str, ItemStage]:
             upstream=(Stage.SCAN, Stage.METADATA_READ, Stage.FRAMES, Stage.CLIP),
             settings_fingerprint=_faces_fingerprint(settings),
         ),
+        # After faces, so the people named in the item reach the prompt. Recognition,
+        # a batch job, runs ahead of it by priority (plan §6.11).
+        Stage.LLM_TAG: ItemStage(
+            code_version=1,
+            upstream=(Stage.SCAN, Stage.METADATA_READ, Stage.FRAMES, Stage.FACES),
+            settings_fingerprint="fake" if settings.worker_fake_clip else settings.ollama_model,
+        ),
     }
 
 
@@ -164,6 +173,8 @@ def build_runners(
     clip: "ClipEmbedder | None" = None,
     aesthetic: "AestheticHead | None" = None,
     faces: "FaceModel | None" = None,
+    tagger: "Tagger | None" = None,
+    tagging_log: "TaggingLog | None" = None,
 ) -> Mapping[str, Runner]:
     """The stages this worker runs. Jobs for any other stage stay in the queue.
     The caller owns `exiftool`, which reads and writes metadata, and closes it once
@@ -184,7 +195,11 @@ def build_runners(
     `faces` finds and embeds faces for the `faces` stage. By default it's InsightFace
     from `MODELS_DIR`, or `FakeFaces` under `WORKER_FAKE_CLIP`, loaded by the first
     `faces` job. Without the weights, each `faces` job fails, saying where they
-    should be."""
+    should be.
+
+    `tagger` captions and tags for the `llm_tag` stage: by default `OLLAMA_MODEL` on
+    the Ollama at `OLLAMA_URL`, or `FakeTagger` under `WORKER_FAKE_CLIP`. Each photo
+    it tags is counted in `tagging_log`, for the worker's summary."""
     sessions = sessionmaker(engine)
     embedder = clip
     junk: JunkDetector | None = None
@@ -192,6 +207,11 @@ def build_runners(
     head = aesthetic
     head_loaded = aesthetic is not None
     face_model = faces
+    photo_tagger = tagger
+    # Here, not at the top: see the module docstring.
+    from photo_triage.pipeline.tagging import TaggingLog
+
+    log = tagging_log or TaggingLog()
 
     def run_walk(job: Job) -> None:
         with sessions.begin() as session:
@@ -308,6 +328,29 @@ def build_runners(
             settings.face_detection_threshold,
         )
 
+    def run_llm_tag(job: Job) -> bool:
+        # Here, not at the top: see the module docstring.
+        from photo_triage.ml.tagger import FakeTagger, OllamaTagger
+        from photo_triage.pipeline import tagging
+
+        nonlocal photo_tagger
+        if photo_tagger is None:
+            photo_tagger = (
+                FakeTagger()
+                if settings.worker_fake_clip
+                else OllamaTagger(settings.ollama_url, settings.ollama_model)
+            )
+        return tagging.tag(
+            sessions,
+            job,
+            photo_tagger,
+            settings.photo_dir,
+            settings.derived_dir,
+            clock(),
+            log,
+            time.monotonic,
+        )
+
     def run_layout(job: Job) -> None:
         # Here, not at the top: see the module docstring.
         from photo_triage.pipeline import layout
@@ -374,6 +417,7 @@ def build_runners(
         Stage.CLIP: run_clip,
         Stage.QUALITY: run_quality,
         Stage.FACES: run_faces,
+        Stage.LLM_TAG: run_llm_tag,
         Stage.LAYOUT: run_layout,
         Stage.ATLASES: run_atlases,
         Stage.DUPLICATES: run_duplicates,

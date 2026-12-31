@@ -19,11 +19,13 @@ from PIL import Image
 
 from photo_triage.ml.tagger import (
     IMAGE_LONG_EDGE_PX,
+    KEEP_ALIVE,
     OllamaTagger,
     TaggerError,
     TaggerReplyError,
     TaggerUnavailableError,
     Tagging,
+    Timings,
 )
 
 Reply = tuple[int, object]
@@ -57,7 +59,18 @@ class FakeOllama:
                 return self.generate(body)
             if f"{body['model']}:latest" not in self.models:
                 return 404, {"error": f"model '{body['model']}' not found"}
-            return 200, {"model": body["model"], "response": self.response, "done": True}
+            return 200, {
+                "model": body["model"],
+                "response": self.response,
+                "done": True,
+                # As Ollama reports them, in ns.
+                "total_duration": 52_100_000_000,
+                "load_duration": 100_000_000,
+                "prompt_eval_count": 380,
+                "prompt_eval_duration": 41_000_000_000,
+                "eval_count": 90,
+                "eval_duration": 10_900_000_000,
+            }
         return 404, {"error": "not found"}
 
     def paths(self) -> list[str]:
@@ -108,13 +121,18 @@ def test_a_picture_is_captioned_and_tagged(ollama: tuple[FakeOllama, str]) -> No
 
     tagging = OllamaTagger(url, "moondream").tag(PICTURE, ["Tony"])
 
-    assert tagging == Tagging("A red square.", ("red", "square"))
+    assert (tagging.description, tagging.tags) == ("A red square.", ("red", "square"))
+    assert tagging.timings == Timings(
+        total_s=52.1, load_s=0.1, prompt_tokens=380, prompt_s=41.0, reply_tokens=90, reply_s=10.9
+    )
     path, body = fake.requests[-1]
     assert path == "/api/generate"
     assert body is not None
     assert body["model"] == "moondream"
     assert body["stream"] is False
     assert body["think"] is False
+    # So the model stays loaded between photos (#268).
+    assert body["keep_alive"] == KEEP_ALIVE
     assert body["format"]["required"] == ["description", "tags"]
     assert "Tony" in body["prompt"]
     (image,) = body["images"]

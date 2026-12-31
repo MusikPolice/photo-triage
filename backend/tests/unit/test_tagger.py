@@ -20,6 +20,7 @@ from photo_triage.ml.tagger import (
     FakeTagger,
     TaggerReplyError,
     Tagging,
+    Timings,
     clean_tags,
     encode,
     parse_reply,
@@ -227,3 +228,23 @@ def test_the_fake_gives_the_same_picture_the_same_answer() -> None:
     picture = np.random.default_rng(1).integers(0, 255, (48, 64, 3), np.uint8)
 
     assert FakeTagger().tag(picture) == FakeTagger().tag(picture.copy())
+
+
+def test_timings_come_from_ollamas_answer_or_not_at_all() -> None:
+    answer = {
+        "total_duration": 3_000_000_000,
+        "load_duration": 9_000_000_000,
+        "prompt_eval_count": 300,
+        "prompt_eval_duration": 2_000_000_000,
+        "eval_count": 40,
+        "eval_duration": 500_000_000,
+    }
+    timings = Timings.from_answer(answer)
+    assert timings == Timings(
+        total_s=3.0, load_s=9.0, prompt_tokens=300, prompt_s=2.0, reply_tokens=40, reply_s=0.5
+    )
+    assert timings is not None
+    assert timings.describe() == (
+        "total 3.0 s, load 9.0 s, prompt 300 tokens in 2.0 s, reply 40 in 0.5 s"
+    )
+    assert Timings.from_answer({"response": "{}"}) is None

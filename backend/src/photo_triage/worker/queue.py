@@ -238,6 +238,18 @@ class JobQueue:
             .order_by(Job.priority, Job.enqueued_at, Job.id)
         )
 
+    def release(self, session: Session, job_id: int) -> None:
+        """Put a running job back in its place in the queue, as if it hadn't been
+        claimed: no attempt counted, no backoff, nothing in `job_stats`. For a job that
+        couldn't run because something it needs isn't answering
+        (`photo_triage.worker.waits`)."""
+        session.execute(
+            sa.update(Job)
+            .where(Job.id == job_id, Job.status == JobStatus.RUNNING)
+            .values(status=JobStatus.PENDING, started_at=None),
+            execution_options={"synchronize_session": False},
+        )
+
     def recover(self, session: Session, versions: Mapping[str, str] | None = None) -> list[Job]:
         """Deal with jobs left running by a worker that stopped mid-run, and return
         them in their new state.
