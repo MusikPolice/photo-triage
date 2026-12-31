@@ -50,7 +50,7 @@ photo-triage/
 | `just models DEST` | Copy the model weights from `~/.cache/photo-triage/models` to `DEST`, a stack's `MODELS_DIR`. |
 | `just stack` | `scripts/stack.sh`: the production `compose.yaml` on an image of the checkout, as project `photo-triage-stack`, against `.stack/` (gitignored: `photos/`, `data/`, and `app.env` in place of `.env`, created with the noop stage on). An empty `.stack/photos` gets the tier-1 fixtures. Other arguments go to `docker compose` (`just stack logs -f`, `just stack down`). "The Compose stack" below. |
 | `just map-stack [N]` | `scripts/map_stack.sh`: the production app alone serving a synthetic map of N items (default 100,000) from `scripts/seed_map.py`, in a scratch folder, on `MAP_STACK_PORT` (8100). Add `?fps` to the URL for a frame-rate readout. "Trying the map on a phone" below. |
-| `just dry-run-full` | The production stack against the whole library at `/mnt/pictures`, read-only, with writes off and its data in `~/.cache/photo-triage/dry-run` (`DRY_RUN_DIR`), on port 8010. Refuses unless the mount is read-only. `just dry-run-full report` prints items, per-stage items/min, what's left and the worker's memory (`scripts/dry_run_report.py`); other arguments go to Compose. |
+| `just dry-run-full` | The production stack, Ollama included, against the whole library at `/mnt/pictures`, read-only, with writes off and its data in `~/.cache/photo-triage/dry-run` (`DRY_RUN_DIR`), on port 8010. Refuses unless the mount is read-only. `just dry-run-full report` prints items, per-stage items/min, what's left and the worker's memory (`scripts/dry_run_report.py`); other arguments go to Compose. |
 | `just preview` | `scripts/scratch_stack.sh`: a throwaway app with empty folders and no `.env`, for looking at pages. Prints `Scratch stack ready: URL` and writes `.screenshots/preview.json` for `just shot`. |
 | `just shot PATH` | Full-page screenshots in headless Chromium at desktop (1280×800) and phone (390×844) widths, using `just preview` if it's running, else a scratch stack. `--noop N`, `--wait`, `--click`, `--wait-after`, `--viewport desktop\|phone\|wide`, `--scheme light\|dark` and `--name`; `just shot --help` explains them. Scratch shots go to `.screenshots/scratch/`, which `finish` can publish; `--base URL` shoots your own server into `.screenshots/local/`, never published. Settings in your environment reach the scratch stack, e.g. `TZ=UTC FAKE_NOW=… WORKER_QUIET_HOURS=… just shot /activity --noop 300 --wait 'text=Quiet hours:'`. |
 | `just e2e` | The end-to-end tests (§3). Arguments go to Playwright (`just e2e --project phone`). |
@@ -73,6 +73,7 @@ Calibration tools, each reading the dry run read-only and printing numbers only,
 - **Startup:** it exits 1 if the database isn't at head, or if another worker holds `DATA_DIR/worker.lock`. It counts jobs left `running` as failed attempts, and reconciles: queues each item stage for every active item it's due for, which is also how a new stage or a version bump reaches the whole library (`worker/reconcile.py`, plan §6.11).
 - **Running:** it takes jobs in priority order (`PRIORITY` in `worker/queue.py`; a job keeps the priority it was queued with, so changing the order needs a migration). Each finished job queues the next stages due for its item. SIGINT or SIGTERM finishes the job in progress. Before each claim it checks pauses and quiet hours, logging changes of state.
 - **Heartbeat:** every 5 s into `worker_heartbeat`, so the API can say when the worker isn't running.
+- **Waiting stages:** a stage whose runner can't reach what it needs (`llm_tag`: Ollama) puts its job back without using an attempt and waits, from 1 minute up to 15, while the others run. The Activity page says why (`stage_waits`, `worker/waits.py`).
 
 The stages. Each module's docstring has the details:
 
@@ -85,6 +86,7 @@ The stages. Each module's docstring has the details:
 | `clip` | The CLIP embedding (a video's frames' mean) | `pipeline/embed.py`, `ml/clip.py` |
 | `quality` | Blur, exposure, resolution, junk and aesthetic signals; flagging is worked out when read | `pipeline/quality.py`, `pipeline/junk.py`, `flagging.py`, `tuning.py` |
 | `faces` | Detect and embed faces, keeping imported and named ones | `pipeline/faces.py`, `ml/faces.py` |
+| `llm_tag` | A caption and tags from `OLLAMA_MODEL`, with the people named in the item; waits while Ollama isn't answering | `pipeline/tagging.py`, `ml/tagger.py`, `worker/waits.py` |
 | `recognize` (batch) | Give unlabelled faces the person they match, or a candidate for confirmation | `pipeline/recognize.py`, `worker/recognize_schedule.py` |
 | `face_clusters` (batch) | Group the faces still to name into cards | `pipeline/face_clusters.py`, `worker/cluster_schedule.py` |
 | `layout`, `atlases` (batch) | The map's UMAP fit and its thumbnail sheets | `pipeline/layout.py`, `pipeline/atlases.py`, `worker/layout_schedule.py` |
@@ -122,7 +124,7 @@ Read from `.env` or the environment, but not listed in plan §9:
 
 - **`FAKE_NOW`**, with a UTC offset (`2026-10-03T21:59:00-04:00`): the worker's and API's clock starts there and runs on. Durations always use a real timer, and so does the heartbeat. With `WORKER_QUIET_HOURS` and `TZ`, it's how to try quiet hours.
 - **`ENV_FILE`** names a file to read in place of `.env`; the scratch stack sets `/dev/null`.
-- **`WORKER_FAKE_CLIP=true`:** fake CLIP, aesthetic head and faces (one face in the middle of each picture), no weights needed. Search then matches about half the items. `just e2e` uses it.
+- **`WORKER_FAKE_CLIP=true`:** fake CLIP, aesthetic head, faces (one face in the middle of each picture) and tagger (`fake` and the picture's colour), no weights or Ollama needed. Search then matches about half the items. `just e2e` uses it.
 - **`WORKER_NOOP_STAGE=true`:** `just worker noop 500` queues 500 jobs of 0.2 s each, to watch the Activity page work. Finished noop jobs are kept; `just db-reset` clears them.
 
 In dev, the API and worker warn that `TRASH_DIR` is on another filesystem from `PHOTO_DIR`, since the sample library is read-only and trashing there is refused. To try the trash, point `PHOTO_DIR` at a writable copy and unset `TRASH_DIR`.
@@ -165,6 +167,12 @@ The conventions are in dev-environment §5, "Logging". Every process logs plain 
 - **Files:** with `just api --reload`, only the serving child writes `api.log`. Commands such as `just worker noop` log to stderr only, since a running worker owns `worker.log`.
 - **Errors:** a request's unhandled error is logged with its traceback (`api/errors.py`), and the client gets a 500.
 
+**Tagging's performance**, to see how the model does on the NUC:
+
+- **Per photo:** `worker.log` has `Tagged item N with MODEL in S s (total …, load …, prompt N tokens in …, reply N in …)`. A `load` of more than a few seconds means Ollama loaded the model again: it had been unloaded (the tagger asks it to stay loaded 15 minutes, `KEEP_ALIVE`) or pushed out of memory. A prompt or reply rate far below the usual means the host is swapping.
+- **Per run:** when the worker goes idle (quiet hours, a pause, or nothing left), it logs `Tagging summary: N photo(s), median S s a photo, R a minute, N model reload(s), N time(s) Ollama wasn't answering, N failure(s)`.
+- **Ollama's memory** on the host: `docker stats` shows the container's use against its cap. `docker exec <ollama container> cat /sys/fs/cgroup/memory.peak` is its peak since it started, page cache included, and `memory.events` counts how often it reached the cap (`max`) and whether anything was killed (`oom_kill`). The model runner's own peak is `VmHWM` in `/proc/<llama-server pid>/status` inside the container.
+
 ## 3. Tests at each layer
 
 The layers and their rules are in dev-environment §6, the coverage gates in §8.
@@ -174,8 +182,8 @@ The layers and their rules are in dev-environment §6, the coverage gates in §8
 | Pure logic | pytest (+ Hypothesis) | Scoring, grouping, hashing, ETAs against quiet hours, parsing, search blending, the tagger's prompt and reply (`test_tagger.py`). Property-based where there are invariants. |
 | Database & migrations | pytest + Alembic | Every migration upgrades and downgrades, and `alembic check` agrees with the models. Migrations import only Alembic, SQLAlchemy and the standard library. |
 | Metadata write-back | pytest + real exiftool | Each field mapping (plan §6.10) round-trips on JPEG, HEIC, MOV and MP4 copies, leaving the content hash, inode and mtime (`test_metadata_writeback.py`). |
-| Ollama client | pytest + a fake HTTP server | `OllamaTagger`'s requests, pulling once, and unreachable told apart from a bad reply (`test_tagger_ollama.py`). |
-| Pipelines & worker | pytest + fake ML adapters | The worker `--once` over tier-1 fixtures: job states, stage order, resuming after a kill, retries and parking. |
+| Ollama client | pytest + a fake HTTP server | `OllamaTagger`'s requests, pulling once, timings, and unreachable told apart from a bad reply (`test_tagger_ollama.py`). |
+| Pipelines & worker | pytest + fake ML adapters | The worker `--once` over tier-1 fixtures: job states, stage order, resuming after a kill, retries and parking; tagging, its log lines and waiting for Ollama (`test_tagging.py`). |
 | ML adapters (model tier) | pytest `-m models` (`just test-models`) | Real models on fixtures, with tolerances: CLIP (`test_clip_model.py`, and search and neighbours through the API in `test_search_model.py` and `test_neighbours_model.py`), junk (`test_junk_model.py`), the aesthetic predictor (`test_aesthetic_model.py`), InsightFace with clustering and recognition (`test_faces_model.py`), and `OLLAMA_MODEL` tagging a face fixture (`test_tagger_model.py`, skipped when Ollama doesn't answer). Weights are cached; CI's Models job runs them on `main`. |
 | API | pytest + httpx `AsyncClient` | Endpoints, `current_actor` in both `AUTH_MODE`s; the event stream through uvicorn in a thread (`test_events.py`). |
 | Performance | pytest `-m bench` (`just bench`) | `tests/bench/`: hot paths on large synthetic data, each failing above its target (the targets are in the tests). Not in CI: run them when changing the code they time, and put before and after in the PR. `test_vector_storage_bench.py` needs `--with sqlite-vec` and has no target. |

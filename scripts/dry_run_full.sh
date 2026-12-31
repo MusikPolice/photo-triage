@@ -62,6 +62,7 @@ fi
 
 # shellcheck disable=SC2046  # one word per --build-arg and value
 docker build $(scripts/image_pins.sh --build-arg) -f docker/Dockerfile -t "$image" .
-compose up --detach --wait migrate app worker
+# Ollama too, for tagging (plan §6.6): its models are in the dry run's own volume.
+compose up --detach --wait migrate app worker ollama
 echo "Dry run started on http://localhost:$APP_PORT/activity, data in $scratch." >&2
 echo "Numbers so far: just dry-run-full report. Stop it: just dry-run-full down." >&2
