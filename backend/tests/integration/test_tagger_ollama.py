@@ -114,6 +114,7 @@ def test_a_picture_is_captioned_and_tagged(ollama: tuple[FakeOllama, str]) -> No
     assert body is not None
     assert body["model"] == "moondream"
     assert body["stream"] is False
+    assert body["think"] is False
     assert body["format"]["required"] == ["description", "tags"]
     assert "Tony" in body["prompt"]
     (image,) = body["images"]

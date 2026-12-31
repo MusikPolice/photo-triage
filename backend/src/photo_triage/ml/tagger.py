@@ -254,6 +254,9 @@ class OllamaTagger:
                 "stream": False,
                 # The same photo should get the same caption each time.
                 "options": {"temperature": 0, "num_predict": MAX_REPLY_TOKENS},
+                # A thinking model (Qwen3-VL) otherwise spends every token reasoning
+                # and answers nothing (#267).
+                "think": False,
             },
             self._generate_timeout_s,
         )
