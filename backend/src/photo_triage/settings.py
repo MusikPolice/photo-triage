@@ -174,7 +174,8 @@ class Settings(BaseSettings):
     """The Ollama vision model that captions and tags photos, pulled on first use.
     Chosen by a bake-off on the real library (#267): its answers were judged best for
     32 of 50 photos, against 15 for Qwen2.5-VL 3B and 2 for moondream, at 1.1 items a
-    minute on 4 CPUs."""
+    minute on 4 CPUs. A second round against Qwen3-VL 2B, which needs 1 GB less,
+    kept Gemma: 31 to 18."""
 
     clip_model: str = "ViT-B-32"
     """The CLIP model, as exported to `models_dir/clip/<name>` (plan §6.3)."""

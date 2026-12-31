@@ -21,6 +21,7 @@ services:
     restart: unless-stopped
     # Caps (plan §6.11), so the media server's other services keep running.
     cpus: 4
-    # gemma3:4b's runner peaked at 3.8 GB in the bake-off (#267): 5 GB leaves room
-    # for a larger photo's prompt and for Ollama itself.
-    mem_limit: 5g
+    # gemma3:4b's runner peaked at 3.8 GB in the bake-off (#267). 4.2 GB leaves a
+    # little room for Ollama itself, and is about all the NUC (7.5 GB, ~4.7 GB free
+    # beside the media server) can give it at night beside the app and the worker.
+    mem_limit: 4200m
