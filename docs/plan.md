@@ -89,7 +89,7 @@ A complete database loss should cost only compute time, never human decisions.
 | Layout | UMAP (`umap-learn`) | Projects CLIP embeddings to 2D for the map. |
 | Face detection/embedding | InsightFace (SCRFD + ArcFace) via ONNX Runtime, behind a pluggable interface | Much better than dlib HOG on children, profiles, and small faces; CPU-viable. Model weights are non-commercial licensed — fine for personal use. |
 | Face clustering | HDBSCAN (or DBSCAN) on ArcFace embeddings | Density-based, noise-tolerant; no need to pre-specify the number of people. |
-| LLM tagging | Ollama + small vision model (moondream to start; evaluate Qwen2.5-VL 3B / Gemma 3 4B) | Local, no data leaves the network. See §6.6 for throughput implications. |
+| LLM tagging | Ollama + small vision model: Gemma 3 4B, chosen over moondream and Qwen2.5-VL 3B on real family photos (§12) | Local, no data leaves the network. See §6.6 for throughput implications. |
 
 ### Frontend
 
@@ -428,7 +428,7 @@ Environment variables, documented in `.env.example`:
 | `WORKER_THREADS` | `4` | Threads for ONNX/BLAS inference |
 | `APP_THREADS` | *(unset = the CPU cap, or every core but one)* | Threads for ONNX/BLAS in the API, as for a face search or a text query (§6.11) |
 | `APP_CPUS` | `0` *(no cap)* | The app container's CPU cap, in Compose (§6.11) |
-| `OLLAMA_MODEL` | `moondream` | Vision model for tagging, pulled on first use |
+| `OLLAMA_MODEL` | `gemma3:4b` | Vision model for tagging, pulled on first use |
 | `OLLAMA_URL` | `http://ollama:11434` | The Ollama server (Compose's `ollama` service; `just dev` uses `http://localhost:11434`) |
 | `CLIP_MODEL` | `ViT-B-32` | CLIP model |
 | `MODELS_DIR` | `~/.cache/photo-triage/models` | Model weights: CLIP's ONNX export, InsightFace's and the aesthetic predictor's (in Docker: `/models`, bind-mounted read-only from a host folder) |
@@ -494,7 +494,7 @@ Ollama service, model evaluation (moondream vs. alternatives) on real photos for
 
 ## 12. Open Questions
 
-- **Tagging model:** moondream vs. Qwen2.5-VL 3B vs. Gemma 3 4B — needs an empirical bake-off on real family photos for caption quality vs. items/min.
+- ~~**Tagging model:** moondream vs. Qwen2.5-VL 3B vs. Gemma 3 4B — needs an empirical bake-off on real family photos for caption quality vs. items/min.~~ Answered in Phase 7 (#267): Gemma 3 4B (`gemma3:4b`). Each model captioned the same 50 items from the real library's dry run (people, pets, places, events, documents, videos and random photos, half with named people) with the app's prompt, on 4 CPUs of a laptop i7-11370H in Ollama 0.40.2 (`just tag-bakeoff`). Judged blind, side by side, the best answer was Gemma's for 32, Qwen's for 15, moondream's for 2, and none for 1. Gemma took a median 52.5 s an item (1.1 items/min: about three weeks of continuous running for the library's 33,000 items), Qwen 83.8 s (0.7/min) and moondream 20.8 s (2.6/min). The model runner peaked at 3.8 GB for Gemma, 3.9 GB for Qwen and 2.2 GB for moondream, with llama-server's prompt cache off (`LLAMA_ARG_CACHE_RAM=0`); on, it held about 178 MB a photo, up to 8 GB. Loading Gemma takes about 3 minutes.
 - **Threshold calibration:** UMAP parameters (`n_neighbors`, `min_dist`), the search floor (0.24, CLIP text-to-picture; #116) — all need tuning against the real library. Duplicate similarity, the quality and junk thresholds and the face thresholds are answered below.
 - **Video aggregation details:** whether 5 frames is enough, how long videos should be sampled, and whether per-frame quality should flag only the worst segment.
 - **Layout churn:** "always re-fit" is the chosen behavior; if reshuffling after each scan proves disorienting, fall back to fitting once and placing new items with `umap.transform()`.
