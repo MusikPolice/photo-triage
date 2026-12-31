@@ -62,7 +62,9 @@ MODELS = ("moondream", "qwen2.5vl:3b", "gemma3:4b")
 CPUS = 4
 """The NUC's cap for Ollama (`docker/ollama.yaml`)."""
 MEMORY_CAP = "8g"
-"""Above the stack's 4 GB, so a model that needs more is measured, not killed."""
+"""The default for `--memory`: above the stack's cap, so a model that needs more is
+measured, not killed. A larger model (gemma3:12b's weights alone are 8.2 GB) needs
+more."""
 CONTAINER = "photo-triage-bakeoff-ollama"
 PORT = 11436
 VOLUME = "photo-triage-dev_ollama"
@@ -239,12 +241,12 @@ def docker(*args: str) -> str:
     ).stdout.strip()
 
 
-def fresh_container() -> OllamaTagger | None:
+def fresh_container(memory: str) -> OllamaTagger | None:
     """A new bake-off container (so its peak memory is this model's), once it answers.
     Without llama-server's prompt cache, as `docker/ollama.yaml` runs it."""
     subprocess.run(["docker", "rm", "-f", CONTAINER], capture_output=True, check=False)
     docker(
-        "run", "-d", "--name", CONTAINER, "--cpus", str(CPUS), "--memory", MEMORY_CAP,
+        "run", "-d", "--name", CONTAINER, "--cpus", str(CPUS), "--memory", memory,
         "-e", "LLAMA_ARG_CACHE_RAM=0", "-p", f"127.0.0.1:{PORT}:11434",
         "-v", f"{VOLUME}:/root/.ollama", ollama_image(),
     )  # fmt: skip
@@ -271,13 +273,15 @@ def runner_peak_bytes() -> int:
     return max(int(line.split()[1]) for line in out.splitlines()) * 1024
 
 
-def run_model(model: str, sampled: list[Sampled], found: dict[int, np.ndarray], out: Path) -> dict:
+def run_model(
+    model: str, sampled: list[Sampled], found: dict[int, np.ndarray], out: Path, memory: str
+) -> dict:
     file = out / "results" / f"{model.replace(':', '_')}.json"
     file.parent.mkdir(parents=True, exist_ok=True)
     result: dict = json.loads(file.read_text()) if file.exists() else {"model": model, "items": {}}
     left = [s for s in sampled if str(s.position) not in result["items"]]
     if left:
-        if fresh_container() is None:
+        if fresh_container(memory) is None:
             sys.exit(f"The bake-off Ollama didn't answer on port {PORT}")
         tagger = OllamaTagger(f"http://127.0.0.1:{PORT}", model, generate_timeout_s=TIMEOUT_S)
         print(f"{model}: pulling if needed, then {len(left)} items", flush=True)
@@ -429,6 +433,9 @@ def main() -> None:
     parser.add_argument(
         "--page", default="index.html", help="the page's file name in DIR, for another round"
     )
+    parser.add_argument(
+        "--memory", default=MEMORY_CAP, help="the container's memory cap, as docker takes it"
+    )
     parser.add_argument("--tally", type=Path, help="print a tally copied from the page")
     args = parser.parse_args()
     if args.tally:
@@ -442,7 +449,9 @@ def main() -> None:
         f"{kind} {sum(s.kind == kind for s in sampled)}" for kind in KINDS
     ), flush=True)  # fmt: skip
     found = pictures(sampled, args.library, out)
-    results = [run_model(m.strip(), sampled, found, out) for m in args.models.split(",")]
+    results = [
+        run_model(m.strip(), sampled, found, out, args.memory) for m in args.models.split(",")
+    ]
     page = write_page(sampled, results, out, args.page)
     print()
     print(summary(results))
