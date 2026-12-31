@@ -52,7 +52,7 @@ The model weights' checksums live in `scripts/bootstrap.sh`, their only user. `f
 | Tool | Version | Pinned in | Purpose |
 |---|---|---|---|
 | mise | latest | — (installed once) | Installs/activates the tools below per-directory |
-| Python | 3.13.x | `mise.toml` | Backend. Not 3.14: ML wheels (onnxruntime, numba/UMAP, InsightFace) lag new releases. The Phase 1 dependency spike confirmed every ML library below works on 3.13 (dev-reference §4). |
+| Python | 3.13.x | `mise.toml` | Backend. Not 3.14: ML wheels (onnxruntime, numba/UMAP, InsightFace) lag new releases. The Phase 1 dependency spike confirmed every ML library below works on 3.13. |
 | uv | 0.10.x | `mise.toml` | Python deps, venv, lockfile (`uv.lock`) |
 | Node.js | 24.x LTS | `mise.toml` | Frontend tooling |
 | pnpm | 10.x | `mise.toml` + `packageManager` | Frontend deps, lockfile (`pnpm-lock.yaml`) |
@@ -107,7 +107,7 @@ That output lands in Claude's context, so the session starts already knowing tha
 
 ## 3. Repository layout
 
-The folder-by-folder layout is in [dev-reference.md](dev-reference.md) §1. The decision it reflects: only `backend/src/photo_triage/files/` may mutate files (§7), and the other subpackages (`api`, `worker`, `pipeline`, `ml`, `db`) existed from the first line of feature code, so the import contracts applied from the start (dev-reference §4).
+The folder-by-folder layout is in [dev-reference.md](dev-reference.md) §1. The decision it reflects: only `backend/src/photo_triage/files/` may mutate files (§7), and the other subpackages (`api`, `worker`, `pipeline`, `ml`, `db`) existed from the first line of feature code, so the import contracts applied from the start.
 
 ## 4. Test data tiers
 
@@ -284,4 +284,4 @@ These are set in the GitHub repo settings, not in files:
 
 ## 10. Next steps
 
-The setup history (the Phase 1 dependency spike, the checks and recipes as each landed) is in [dev-reference.md](dev-reference.md) §4.
+The setup history (the Phase 1 dependency spike, the checks and recipes as each landed) is in git history and the Phase 1 milestone's issues.

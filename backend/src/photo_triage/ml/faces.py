@@ -7,7 +7,8 @@ similarity.
   (`det_10g.onnx`) to detect, and ArcFace (`w600k_r50.onnx`) to embed each face
   after aligning it on its landmarks. `scripts/bootstrap.sh` puts the pack in
   `MODELS_DIR/insightface/buffalo_l`. Its models are built from the files with
-  sessions of our own, as dev-reference §4 found, not through `FaceAnalysis`.
+  sessions of our own, not through `FaceAnalysis`, which expects its own directory
+  layout (insightface 2.0).
 - `FakeFaces` finds one face in the middle of every picture, with a vector derived
   from its pixels, for the default test suite (dev-environment §6).
 
