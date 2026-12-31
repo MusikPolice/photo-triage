@@ -468,12 +468,23 @@ Environment variables, documented in `.env.example`:
 
 Phases 1–6 are done; their issues and PRs are on GitHub, one milestone each.
 
-- **Phase 1 — Infrastructure & Scaffold:** Compose stack, schema and migrations, FastAPI and Svelte skeletons, the job queue and worker, the Activity page.
-- **Phase 2 — Scanner, Thumbnails & CLIP:** walking, hashing and move detection, metadata, video frames, thumbnails, CLIP.
-- **Phase 3 — Exploration Map & Search:** layout, atlases, the map, text search, the lightbox, filters and overlays.
-- **Phase 4 — Trash, Write-back & Duplicates:** the trash, the write queue and log, duplicate review, lasso and bulk actions.
-- **Phase 5 — Quality Review:** the signals, flag reasons, the review queue and Tune panel, reviewed markers.
-- **Phase 6 — Faces:** detection, region import, clustering, labelling, recognition and confirmation, names and regions in files, people on the map.
+### Phase 1 — Infrastructure & Scaffold
+Compose stack, schema and migrations, FastAPI and Svelte skeletons, the job queue and worker, the Activity page.
+
+### Phase 2 — Scanner, Thumbnails & CLIP
+Walking, hashing and move detection, metadata, video frames, thumbnails, CLIP.
+
+### Phase 3 — Exploration Map & Search (first usable milestone)
+Layout, atlases, the map, text search, the lightbox, filters and overlays.
+
+### Phase 4 — Trash, Write-back & Duplicates
+The trash, the write queue and log, duplicate review, lasso and bulk actions.
+
+### Phase 5 — Quality Review
+The signals, flag reasons, the review queue and Tune panel, reviewed markers.
+
+### Phase 6 — Faces
+Detection, region import, clustering, labelling, recognition and confirmation, names and regions in files, people on the map.
 
 ### Phase 7 — LLM Tagging
 Ollama service, model evaluation on real photos for quality and speed (§12), tagging stage with face-name context, tag/caption write-back, FTS5 keyword index, hybrid search blending. Honest long-horizon ETA on the Activity page.
