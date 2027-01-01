@@ -129,7 +129,7 @@ A scan is a batch `walk` job, which lists the library and compares it with `item
 
 **Discovery.** A scheduled nightly incremental scan (`SCAN_SCHEDULE`, cron syntax) plus a "Scan now" button. Files that have disappeared are marked missing (not deleted from the DB) until a later scan confirms they're gone or finds them at a new path.
 
-**Videos.** Get full parity with photos: `ffmpeg` samples `VIDEO_SAMPLE_FRAMES` frames (default 5, evenly spaced, skipping first/last 5%) in a `frames` job after the scan, into the derived files (§4), and no closer than a frame apart, so a very short clip gives fewer. Each downstream stage runs over those frames. Aggregation rules: CLIP embedding = mean of frame embeddings; quality = median of frame scores; faces = union across frames (deduplicated per person); LLM tagging uses the most representative frame (closest to mean embedding).
+**Videos.** Get full parity with photos: `ffmpeg` samples `VIDEO_SAMPLE_FRAMES` frames (default 5, evenly spaced, skipping first/last 5%) in a `frames` job after the scan, into the derived files (§4), and no closer than a frame apart, so a very short clip gives fewer. Each downstream stage runs over those frames. Aggregation rules: CLIP embedding = mean of frame embeddings; quality = median of frame scores; faces = union across frames (deduplicated per person); LLM tagging uses the middle sampled frame, the one the thumbnail shows; captioning a video from several frames, so it says what happens, is #281.
 
 ### 6.2 Thumbnails & Atlases
 
