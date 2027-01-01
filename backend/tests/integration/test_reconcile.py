@@ -265,7 +265,10 @@ def test_due_reads_each_items_jobs_through_the_item_stage_index(migrated: Engine
     sql = due(Stage.CLIP, CHAIN).compile(migrated, compile_kwargs={"literal_binds": True})
     with migrated.connect() as conn:
         details = [row[3] for row in conn.exec_driver_sql(f"EXPLAIN QUERY PLAN {sql}")]
-    assert [d for d in details if d.startswith("SCAN")] == ["SCAN items"], details
+    # Only the active items, through the partial index of their ids.
+    assert [d for d in details if d.startswith("SCAN")] == [
+        "SCAN items USING COVERING INDEX ix_items_active"
+    ], details
     # Every job lookup is one item's jobs for a stage, not every job of a stage.
     lookups = [d for d in details if d.startswith("SEARCH")]
     assert len(lookups) == 4, details
@@ -612,6 +615,7 @@ def test_chaining_reads_the_items_jobs_through_the_item_stage_index(migrated: En
     with migrated.connect() as conn:
         details = [row[3] for row in conn.exec_driver_sql(f"EXPLAIN QUERY PLAN {sql}")]
     assert [d for d in details if d.startswith("SCAN")] == [], details
-    assert any(d.startswith("SEARCH items USING INTEGER PRIMARY KEY") for d in details), details
+    # The one item, straight by its id, not every active item.
+    assert any(d.startswith("SEARCH items USING") and "(id=?" in d for d in details), details
     index = "USING INDEX ix_jobs_item_stage_status (item_id=? AND stage=?"
     assert all(index in d for d in details if d.startswith("SEARCH") and "jobs" in d), details

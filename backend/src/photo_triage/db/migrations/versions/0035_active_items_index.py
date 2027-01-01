@@ -1,4 +1,4 @@
-"""items status index
+"""active items index
 
 Revision ID: 0035
 Revises: 0034
@@ -10,6 +10,7 @@ Create Date: 2027-01-01 16:00:00.000000
 
 from collections.abc import Sequence
 
+import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0035"
@@ -20,9 +21,11 @@ depends_on: str | Sequence[str] | None = None
 
 def upgrade() -> None:
     with op.batch_alter_table("items", schema=None) as batch_op:
-        batch_op.create_index(batch_op.f("ix_items_status"), ["status"], unique=False)
+        batch_op.create_index(
+            "ix_items_active", ["id"], unique=False, sqlite_where=sa.text("status = 'active'")
+        )
 
 
 def downgrade() -> None:
     with op.batch_alter_table("items", schema=None) as batch_op:
-        batch_op.drop_index(batch_op.f("ix_items_status"))
+        batch_op.drop_index("ix_items_active", sqlite_where=sa.text("status = 'active'"))

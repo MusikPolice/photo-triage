@@ -136,6 +136,12 @@ class Item(Base):
     """
 
     __tablename__ = "items"
+    __table_args__ = (
+        # The active items' ids, for counting them (the Activity page's coverage). A
+        # partial index on id rather than one on status: a lookup of one item by id
+        # stays direct, where a status index had SQLite read every active item.
+        sa.Index("ix_items_active", "id", sqlite_where=sa.text("status = 'active'")),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     content_hash: Mapped[str | None] = mapped_column(sa.String(64), index=True)
@@ -174,9 +180,8 @@ class Item(Base):
     last_seen_at: Mapped[dt.datetime] = mapped_column(UTCDateTime)
     missing_since: Mapped[dt.datetime | None] = mapped_column(UTCDateTime)
     status: Mapped[ItemStatus] = mapped_column(
-        _enum(ItemStatus, "item_status"), default=ItemStatus.ACTIVE, index=True
+        _enum(ItemStatus, "item_status"), default=ItemStatus.ACTIVE
     )
-    """Indexed for the Activity page's coverage counts, which count active items."""
 
 
 class ItemFrame(Base):
