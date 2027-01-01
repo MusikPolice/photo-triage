@@ -11,6 +11,7 @@ import {
   getNeighbours,
   itemFromSearch,
   NEIGHBOURS_SHOWN,
+  shownTags,
   viewUrl,
   withItem,
 } from "../src/lib/item";
@@ -145,5 +146,29 @@ describe("flagReasons", () => {
   it("is null for an item that isn't flagged", () => {
     expect(flagReasons(quality(false, []))).toBeNull();
     expect(flagReasons(quality(true, []))).toBeNull();
+  });
+});
+
+describe("shownTags", () => {
+  it("marks the tags only the model suggested", () => {
+    const shown = shownTags({
+      tags: ["beach", "dog", "sunset"],
+      tag_sources: [
+        { tag: "beach", sources: ["imported", "llm"] },
+        { tag: "dog", sources: ["llm"] },
+        { tag: "sunset", sources: ["user"] },
+      ],
+    });
+    expect(shown).toEqual([
+      { tag: "beach", fromModel: false },
+      { tag: "dog", fromModel: true },
+      { tag: "sunset", fromModel: false },
+    ]);
+  });
+
+  it("marks nothing for a tag with no sources listed", () => {
+    expect(shownTags({ tags: ["beach"], tag_sources: [] })).toEqual([
+      { tag: "beach", fromModel: false },
+    ]);
   });
 });

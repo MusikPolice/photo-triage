@@ -1,6 +1,12 @@
 import { expect, test } from "@playwright/test";
 
-import { formatTakenAt, itemFromSearch, type ItemDetails, type Neighbours } from "../src/lib/item";
+import {
+  formatTakenAt,
+  itemFromSearch,
+  shownTags,
+  type ItemDetails,
+  type Neighbours,
+} from "../src/lib/item";
 import { activity, mapDetail, mapState, waitUntilProcessed, type MapHook } from "./stack";
 
 test("tapping an item opens it in the lightbox, with its date", async ({
@@ -223,7 +229,12 @@ test("the lightbox lists the item's tags, from the file and added since", async 
 
   await page.goto(`/?item=${String(id)}`);
   const tags = page.getByRole("dialog").getByRole("region", { name: "Tags" });
-  await expect(tags.getByRole("listitem")).toHaveText(target.tags);
+  // A tag only the model suggested says so to screen readers.
+  await expect(tags.getByRole("listitem")).toHaveText(
+    shownTags(target).map(({ tag, fromModel }) =>
+      fromModel ? `${tag}, suggested by the model` : tag,
+    ),
+  );
 
   expect((await change("add")).ok()).toBe(true);
   try {
@@ -232,4 +243,35 @@ test("the lightbox lists the item's tags, from the file and added since", async 
   } finally {
     expect((await change("remove")).ok()).toBe(true);
   }
+});
+
+test("the lightbox shows the caption, and marks the tags only the model suggested", async ({
+  page,
+  request,
+}) => {
+  await waitUntilProcessed(request);
+  await page.goto("/");
+  await expect.poll(async () => (await mapState(page)).visible.length).toBeGreaterThan(0);
+  let target: ItemDetails | null = null;
+  for (const id of (await mapState(page)).visible) {
+    const item = (await (await request.get(`/api/items/${String(id)}`)).json()) as ItemDetails;
+    if (item.path === "metadata/keywords.jpg") {
+      target = item;
+      break;
+    }
+  }
+  if (target === null) throw new Error("metadata/keywords.jpg isn't on the map");
+  // The fake tagger captioned it, and tagged it "fake" and a colour.
+  expect(target.caption).toMatch(/^A mostly \w+ photo/);
+
+  await page.goto(`/?item=${String(target.id)}`);
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("region", { name: "Caption" })).toContainText(target.caption ?? "");
+  const tags = dialog.getByRole("region", { name: "Tags" });
+  await expect(tags.getByRole("listitem").filter({ hasText: "fake" })).toHaveText(
+    "fake, suggested by the model",
+  );
+  // A keyword from the file isn't marked.
+  await expect(tags.getByRole("listitem").filter({ hasText: "beach" })).toHaveText("beach");
+  await expect(tags.getByText("Dashed: suggested by the model")).toBeVisible();
 });

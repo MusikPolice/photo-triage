@@ -1322,6 +1322,10 @@ export interface components {
     };
     /** ItemDetails */
     ItemDetails: {
+      /** Caption */
+      caption?: string | null;
+      /** Caption Model */
+      caption_model?: string | null;
       /** Damaged */
       damaged: boolean;
       /** Duration S */
@@ -1341,6 +1345,11 @@ export interface components {
        */
       people: components["schemas"]["PersonRef"][];
       quality: components["schemas"]["ItemQuality"];
+      /**
+       * Tag Sources
+       * @default []
+       */
+      tag_sources: components["schemas"]["ItemTag"][];
       /** Tags */
       tags: string[];
       /** Taken At Local */
@@ -1362,6 +1371,13 @@ export interface components {
       /** Reasons */
       reasons: string[];
       signals: components["schemas"]["QualitySignals"] | null;
+    };
+    /** ItemTag */
+    ItemTag: {
+      /** Sources */
+      sources: components["schemas"]["TagSource"][];
+      /** Tag */
+      tag: string;
     };
     /**
      * LibraryEta
@@ -1794,6 +1810,11 @@ export interface components {
       /** Tag */
       tag: string;
     };
+    /**
+     * TagSource
+     * @enum {string}
+     */
+    TagSource: "llm" | "user" | "imported";
     /** TagsChanged */
     TagsChanged: {
       /** Changed */

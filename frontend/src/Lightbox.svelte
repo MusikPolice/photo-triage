@@ -12,6 +12,7 @@
     formatTakenAt,
     getItem,
     getNeighbours,
+    shownTags,
     viewUrl,
     type ItemDetails,
     type Neighbours,
@@ -242,14 +243,26 @@
       {#if item.damaged}
         <p class="note">The file is cut short: only the top of the picture is there.</p>
       {/if}
+      {#if item.caption}
+        <section aria-label="Caption">
+          <h3>Caption</h3>
+          <p class="caption">{item.caption}</p>
+        </section>
+      {/if}
       {#if item.tags.length > 0}
+        {@const tags = shownTags(item)}
         <section aria-label="Tags">
           <h3>Tags</h3>
           <ul class="tags">
-            {#each item.tags as tag (tag)}
-              <li>{tag}</li>
+            {#each tags as { tag, fromModel } (tag)}
+              <li class:model={fromModel}>
+                {tag}{#if fromModel}<span class="hidden">, suggested by the model</span>{/if}
+              </li>
             {/each}
           </ul>
+          {#if tags.some((t) => t.fromModel)}
+            <p class="legend">Dashed: suggested by the model</p>
+          {/if}
         </section>
       {/if}
     {:else if failure === null}
@@ -498,6 +511,32 @@
     font-size: 0.8125rem;
     border: 1px solid var(--border);
     border-radius: 999px;
+  }
+
+  /* Only the model suggested it: easy to spot, and to question. */
+  .tags li.model {
+    border-style: dashed;
+    border-color: var(--muted);
+  }
+
+  .caption {
+    margin: 0;
+  }
+
+  .legend {
+    margin: 0.375rem 0 0;
+    color: var(--muted);
+    font-size: 0.75rem;
+  }
+
+  /* For screen readers only. */
+  .hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
   .people li {

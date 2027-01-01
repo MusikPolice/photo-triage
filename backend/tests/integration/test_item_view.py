@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 from starlette.requests import ClientDisconnect
 
 from photo_triage.api import items
-from photo_triage.db.models import Item, ItemStatus, MediaType, Quality, Tag, TagSource
+from photo_triage.db.models import Caption, Item, ItemStatus, MediaType, Quality, Tag, TagSource
 from photo_triage.pipeline import viewing
 from photo_triage.settings import Settings
 
@@ -114,9 +114,49 @@ async def test_details_say_what_the_lightbox_shows(
         "file_size_bytes": (Path("photos/metadata/keywords.jpg")).stat().st_size,
         "damaged": False,
         "tags": ["apple", "Tofino", "zebra"],
+        "tag_sources": [
+            {"tag": "apple", "sources": ["imported"]},
+            {"tag": "Tofino", "sources": ["imported"]},
+            {"tag": "zebra", "sources": ["imported"]},
+        ],
+        "caption": None,
+        "caption_model": None,
         "people": [],
         "quality": {"signals": None, "composite": None, "flagged": False, "reasons": []},
     }
+
+
+async def test_details_give_the_newest_caption_and_each_tag_s_sources(
+    client: AsyncClient, add_item: Callable[..., int], migrated: Engine
+) -> None:
+    item_id = add_item("metadata/keywords.jpg")
+    with Session(migrated) as session, session.begin():
+        session.add(Tag(item_id=item_id, source=TagSource.IMPORTED, tag="beach", created_at=NOW))
+        for tag in ("beach", "dog"):
+            session.add(
+                Tag(item_id=item_id, source=TagSource.LLM, tag=tag, model="m", created_at=NOW)
+            )
+        session.add(Tag(item_id=item_id, source=TagSource.USER, tag="Tofino", created_at=NOW))
+        session.add(Caption(item_id=item_id, model="old", text="A dog.", created_at=NOW))
+        session.add(
+            Caption(
+                item_id=item_id,
+                model="gemma3:4b",
+                text="A dog runs on a beach in Tofino.",
+                created_at=NOW + dt.timedelta(days=1),
+            )
+        )
+
+    found = (await client.get(f"/api/items/{item_id}")).json()
+
+    assert found["caption"] == "A dog runs on a beach in Tofino."
+    assert found["caption_model"] == "gemma3:4b"
+    assert found["tags"] == ["beach", "dog", "Tofino"]
+    assert found["tag_sources"] == [
+        {"tag": "beach", "sources": ["imported", "llm"]},
+        {"tag": "dog", "sources": ["llm"]},
+        {"tag": "Tofino", "sources": ["user"]},
+    ]
 
 
 def _score(engine: Engine, item_id: int, **signals: Any) -> None:
