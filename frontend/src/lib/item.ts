@@ -7,6 +7,23 @@ import type { Locale } from "./format";
 
 export type ItemDetails = components["schemas"]["ItemDetails"];
 
+export type ItemTag = components["schemas"]["ItemTag"];
+
+/** A tag as the lightbox shows it: whether only the model suggested it, so a wrong
+ * one is easy to spot. One the file or a person has too isn't the model's alone. */
+export interface ShownTag {
+  tag: string;
+  fromModel: boolean;
+}
+
+export function shownTags(item: Pick<ItemDetails, "tags" | "tag_sources">): ShownTag[] {
+  const sources = new Map(item.tag_sources.map((t) => [t.tag, t.sources]));
+  return item.tags.map((tag) => {
+    const from = sources.get(tag) ?? [];
+    return { tag, fromModel: from.length > 0 && from.every((s) => s === "llm") };
+  });
+}
+
 export function getItem(itemId: number, fetchFn: typeof fetch = fetch): Promise<ItemDetails> {
   return getJson<ItemDetails>(`/items/${String(itemId)}`, fetchFn);
 }

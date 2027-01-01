@@ -26,7 +26,17 @@ from starlette.types import Receive, Scope, Send
 from photo_triage.api.deps import DbSession, get_settings, get_similarity
 from photo_triage.api.faces import PersonRef
 from photo_triage.api.similarity import Similarity
-from photo_triage.db.models import Face, Item, ItemStatus, MediaType, Person, Quality, Tag
+from photo_triage.db.models import (
+    Caption,
+    Face,
+    Item,
+    ItemStatus,
+    MediaType,
+    Person,
+    Quality,
+    Tag,
+    TagSource,
+)
 from photo_triage.flagging import QualityRules, Scores, judge
 from photo_triage.pipeline import viewing
 from photo_triage.pipeline.thumbnails import MAP_SIZE, Thumbnail, thumbnail_path
@@ -91,6 +101,12 @@ class ItemDetails(BaseModel):
     tags: list[str]
     """Its tags from every source, imported from the file, added by people or by the
     LLM: each once, alphabetically, ignoring case."""
+    tag_sources: list["ItemTag"] = []
+    """`tags` again, in the same order, each with where it came from."""
+    caption: str | None = None
+    """The newest caption a model wrote for it (plan §6.6), or None."""
+    caption_model: str | None = None
+    """The model that wrote `caption`."""
     people: list[PersonRef] = []
     """The named people with a face in it, by name."""
     quality: "ItemQuality"
@@ -108,6 +124,13 @@ class QualitySignals(BaseModel):
     junk_label: str | None
     """The likeliest kind of junk, e.g. `screenshot`."""
     junk_score: float | None
+
+
+class ItemTag(BaseModel):
+    tag: str
+    sources: list[TagSource]
+    """Where it came from: the file (`imported`), a person (`user`) or the model
+    (`llm`), each once, in that order. The same word can come from more than one."""
 
 
 class ItemQuality(BaseModel):
@@ -167,6 +190,21 @@ def item_tags(session: Session, item_id: int) -> list[str]:
     )
 
 
+SOURCE_ORDER = (TagSource.IMPORTED, TagSource.USER, TagSource.LLM)
+
+
+def tag_sources(session: Session, item_id: int, tags: list[str]) -> list[ItemTag]:
+    """Each of `tags` with the sources it has for the item, in `SOURCE_ORDER`."""
+    rows = session.execute(sa.select(Tag.tag, Tag.source).where(Tag.item_id == item_id))
+    found: dict[str, set[TagSource]] = {}
+    for tag, source in rows:
+        found.setdefault(tag, set()).add(source)
+    return [
+        ItemTag(tag=tag, sources=[s for s in SOURCE_ORDER if s in found.get(tag, set())])
+        for tag in tags
+    ]
+
+
 def _active(session: DbSession, item_id: int) -> Item:
     item = session.get(Item, item_id)
     if item is None or item.status != ItemStatus.ACTIVE:
@@ -181,6 +219,12 @@ def details(
     """What the lightbox shows about an item."""
     item = _active(session, item_id)
     tags = item_tags(session, item_id)
+    caption = session.execute(
+        sa.select(Caption.text, Caption.model)
+        .where(Caption.item_id == item_id)
+        .order_by(Caption.created_at.desc())
+        .limit(1)
+    ).one_or_none()
     return ItemDetails(
         id=item.id,
         path=item.path,
@@ -192,6 +236,9 @@ def details(
         file_size_bytes=item.file_size_bytes,
         damaged=item.damaged,
         tags=tags,
+        tag_sources=tag_sources(session, item_id, tags),
+        caption=None if caption is None else caption.text,
+        caption_model=None if caption is None else caption.model,
         people=item_people(session, item_id),
         quality=item_quality(session, item, rules_in_force(session, settings)),
     )
