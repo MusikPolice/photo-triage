@@ -1,3 +1,9 @@
 # Settings for pnpm (dev-environment §2).
 # Resolve only versions published at least 7 days (10080 minutes) ago.
 minimumReleaseAge: 10080
+
+# Versions forced over what a dependency pins, for security fixes it hasn't taken yet.
+overrides:
+  # @redocly/openapi-core (via openapi-typescript) pins 4.3.2; 4.3.3 fixes
+  # GHSA advisories for js-yaml < 4.3.3. Drop once it takes 4.3.3 or later.
+  js-yaml: ">=4.3.3 <5"

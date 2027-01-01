@@ -26,7 +26,7 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
 
 import numpy as np
@@ -75,6 +75,11 @@ REQUEST_TIMEOUT_S = 10.0
 PULL_TIMEOUT_S = 3600.0
 """Pulling a model downloads 1 to 4 GB once."""
 
+KEEP_ALIVE = "15m"
+"""How long Ollama keeps the model loaded after a caption. Its default is 5 minutes,
+and loading Gemma 3 4B takes about 3 (#267), so a pause between photos, a stage of
+higher priority running a while, shouldn't unload it."""
+
 REPLY_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
@@ -95,11 +100,55 @@ reply is still checked, since a server or model may not keep to the schema."""
 
 
 @dataclass(frozen=True)
+class Timings:
+    """Ollama's own account of a caption (its reply's `*_duration`, in ns, and
+    `*_count` fields), for the log line per photo: a slow `load_s` is the model being
+    loaded again, and a slow prompt or reply rate is the machine swapping."""
+
+    total_s: float
+    load_s: float
+    prompt_tokens: int
+    prompt_s: float
+    reply_tokens: int
+    reply_s: float
+
+    @classmethod
+    def from_answer(cls, answer: dict[str, Any]) -> "Timings | None":
+        """From Ollama's `/api/generate` answer, or None if it doesn't say."""
+
+        def number(key: str) -> float:
+            value = answer.get(key, 0)
+            return float(value) if isinstance(value, int | float) else 0.0
+
+        if "total_duration" not in answer:
+            return None
+        return cls(
+            total_s=number("total_duration") / 1e9,
+            load_s=number("load_duration") / 1e9,
+            prompt_tokens=int(number("prompt_eval_count")),
+            prompt_s=number("prompt_eval_duration") / 1e9,
+            reply_tokens=int(number("eval_count")),
+            reply_s=number("eval_duration") / 1e9,
+        )
+
+    def describe(self) -> str:
+        """`total 52.1 s, load 0.1 s, prompt 380 tokens in 41.0 s, reply 90 in 10.9 s`."""
+        return (
+            f"total {self.total_s:.1f} s, load {self.load_s:.1f} s, "
+            f"prompt {self.prompt_tokens} tokens in {self.prompt_s:.1f} s, "
+            f"reply {self.reply_tokens} in {self.reply_s:.1f} s"
+        )
+
+
+@dataclass(frozen=True)
 class Tagging:
     description: str
     """One plain-language sentence."""
     tags: tuple[str, ...]
     """Lowercase, trimmed, without duplicates, at most `MAX_TAGS`."""
+    timings: Timings | None = field(default=None, compare=False)
+    """How long the model took, when it says (Ollama does; the fake doesn't). Not part
+    of what makes two taggings equal."""
 
 
 class TaggerError(Exception):
@@ -200,7 +249,7 @@ def without_names(tagging: Tagging, people: Sequence[str]) -> Tagging:
     none, but Gemma 3 adds them anyway (#267), and the names reach the file as people
     already (plan §6.10)."""
     names = {" ".join(name.lower().split()) for name in people}
-    return Tagging(tagging.description, tuple(t for t in tagging.tags if t not in names))
+    return replace(tagging, tags=tuple(t for t in tagging.tags if t not in names))
 
 
 def _sentence(text: str) -> str:
@@ -257,13 +306,16 @@ class OllamaTagger:
                 # A thinking model (Qwen3-VL) otherwise spends every token reasoning
                 # and answers nothing (#267).
                 "think": False,
+                "keep_alive": KEEP_ALIVE,
             },
             self._generate_timeout_s,
         )
         response = answer.get("response")
         if not isinstance(response, str):
             raise TaggerReplyError(f"Ollama's answer has no response: {str(answer)[:200]}")
-        return without_names(parse_reply(response), people)
+        return replace(
+            without_names(parse_reply(response), people), timings=Timings.from_answer(answer)
+        )
 
     def has_model(self) -> bool:
         """Whether the server has the model. Raises `TaggerUnavailableError`."""

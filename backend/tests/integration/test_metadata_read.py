@@ -291,6 +291,7 @@ def test_bumping_its_version_reads_every_file_again_without_hashing_them(
         Stage.CLIP: 0,
         Stage.QUALITY: 0,
         Stage.FACES: 0,
+        Stage.LLM_TAG: 0,
     }
     assert pipeline.done(Stage.SCAN) == scanned  # no file hashed again
     reread = pipeline.done(Stage.METADATA_READ)

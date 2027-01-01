@@ -16,6 +16,7 @@ import {
   stageCounts,
   stageName,
   stageRuns,
+  stageWaiting,
   stageSpeed,
   walkQueued,
   workerHold,
@@ -105,6 +106,28 @@ describe("formatWhen", () => {
 
   it("gives the date further away, so a weekday isn't ambiguous", () => {
     expect(formatWhen(new Date("2026-09-20T06:00:00Z"), NOW, TORONTO)).toBe("Sep 20 02:00");
+  });
+});
+
+describe("stageWaiting", () => {
+  it("says why the stage is waiting and when it tries again", () => {
+    const waiting = stageWaiting(
+      stage({
+        stage: "llm_tag",
+        waiting: "Ollama at http://ollama:11434 can't be reached: Connection refused",
+        waiting_until_at: "2026-10-07T18:05:00Z",
+      }),
+      NOW,
+      TORONTO,
+    );
+    expect(waiting).toBe(
+      "Waiting: Ollama at http://ollama:11434 can't be reached: Connection refused. " +
+        "Trying again at 14:05.",
+    );
+  });
+
+  it("is null when the stage isn't waiting", () => {
+    expect(stageWaiting(stage({ stage: "llm_tag" }), NOW, TORONTO)).toBeNull();
   });
 });
 

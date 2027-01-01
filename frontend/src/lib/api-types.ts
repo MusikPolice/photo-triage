@@ -1753,6 +1753,10 @@ export interface components {
       throughput_per_min?: number | null;
       /** Total */
       total: number;
+      /** Waiting */
+      waiting?: string | null;
+      /** Waiting Until At */
+      waiting_until_at?: string | null;
     };
     /** Suggestion */
     Suggestion: {

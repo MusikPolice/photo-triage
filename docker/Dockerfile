@@ -20,7 +20,7 @@ FROM node:${NODE_VERSION:?}-trixie-slim AS frontend
 ARG PNPM_VERSION
 RUN npm install --global "pnpm@${PNPM_VERSION:?}"
 WORKDIR /app/frontend
-COPY frontend/package.json frontend/pnpm-lock.yaml ./
+COPY frontend/package.json frontend/pnpm-lock.yaml frontend/pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY frontend/ ./
 RUN pnpm run build

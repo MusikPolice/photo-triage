@@ -119,6 +119,18 @@ export function stageRuns(stage: StageActivity, now: Date, locale: Locale = {}):
   return parts.length > 0 ? parts.join(" · ") : null;
 }
 
+/** Why a stage isn't running, while something it needs isn't answering: "Waiting:
+ * Ollama at … can't be reached. Trying again at 14:05." Null when it isn't waiting. */
+export function stageWaiting(stage: StageActivity, now: Date, locale: Locale = {}): string | null {
+  if (stage.waiting == null) return null;
+  const reason = stage.waiting.replace(/[.\s]+$/, "");
+  const again =
+    stage.waiting_until_at == null
+      ? ""
+      : ` Trying again at ${formatTime(new Date(stage.waiting_until_at), now, locale)}.`;
+  return `Waiting: ${reason}.${again}`;
+}
+
 /** "350/min", "2.3/min", or "12/h" below one a minute. */
 export function formatRate(perMin: number, { locale }: Locale = {}): string {
   const number = (n: number) =>

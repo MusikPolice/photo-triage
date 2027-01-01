@@ -15,6 +15,7 @@
     stageName,
     stageRuns,
     stageSpeed,
+    stageWaiting,
     workerHold,
   } from "./lib/format";
 
@@ -113,12 +114,14 @@
         {@const counts = stageCounts(stage)}
         {@const runs = stageRuns(stage, now)}
         {@const speed = stageSpeed(stage, now)}
+        {@const waiting = stageWaiting(stage, now)}
         <li>
           <div class="head">
             <div class="label">
               <span class="name">{stageName(stage.stage)}</span>
               {#if stage.kind === "batch"}<span class="tag">batch</span>{/if}
               {#if stage.paused}<span class="tag">paused</span>{/if}
+              {#if stage.waiting != null}<span class="tag">waiting</span>{/if}
             </div>
             <StageButtons
               {stage}
@@ -141,6 +144,7 @@
             <span>{doneOfTotal(stage)} · {formatPercent(stage.done, stage.total)}</span>
             <span class="muted">{counts}</span>
           </div>
+          {#if waiting !== null}<p class="runs waiting">{waiting}</p>{/if}
           {#if speed !== null}<p class="runs muted">{speed}</p>{/if}
           {#if stage.current}
             <div class="current">
@@ -278,6 +282,10 @@
 
   .name {
     font-weight: 600;
+  }
+
+  .waiting {
+    overflow-wrap: anywhere;
   }
 
   .tag {

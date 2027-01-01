@@ -450,6 +450,38 @@ class Tag(Base):
     """Who added it (plan §10), for `user` tags."""
 
 
+class Caption(Base):
+    """A model's one-sentence description of an item (plan §6.6, §8), written by the
+    `llm_tag` stage (`photo_triage.pipeline.tagging`). One per item and model: a
+    second run by the same model replaces it, and another model's is kept beside it.
+    The newest is the item's caption."""
+
+    __tablename__ = "captions"
+
+    # The key also serves reading an item's captions.
+    item_id: Mapped[int] = mapped_column(
+        sa.ForeignKey("items.id", ondelete="CASCADE"), primary_key=True
+    )
+    model: Mapped[str] = mapped_column(sa.String(64), primary_key=True)
+    text: Mapped[str] = mapped_column(sa.Text)
+    created_at: Mapped[dt.datetime] = mapped_column(UTCDateTime)
+
+
+class StageWait(Base):
+    """A stage the worker has stopped claiming jobs for until `until_at`, because
+    something it needs isn't answering (`llm_tag`: Ollama), so its jobs don't use up
+    their retries. The worker writes it, and the Activity page shows `reason`. No row
+    means the stage isn't waiting."""
+
+    __tablename__ = "stage_waits"
+
+    stage: Mapped[str] = mapped_column(sa.String(32), primary_key=True)
+    reason: Mapped[str] = mapped_column(sa.Text)
+    since_at: Mapped[dt.datetime] = mapped_column(UTCDateTime)
+    """When it started waiting, kept while it keeps failing to reach what it needs."""
+    until_at: Mapped[dt.datetime] = mapped_column(UTCDateTime)
+
+
 class DuplicateGroup(Base):
     """Items whose CLIP embeddings are near enough to be the same picture (plan §6.7).
 

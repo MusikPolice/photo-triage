@@ -129,7 +129,7 @@ A scan is a batch `walk` job, which lists the library and compares it with `item
 
 **Discovery.** A scheduled nightly incremental scan (`SCAN_SCHEDULE`, cron syntax) plus a "Scan now" button. Files that have disappeared are marked missing (not deleted from the DB) until a later scan confirms they're gone or finds them at a new path.
 
-**Videos.** Get full parity with photos: `ffmpeg` samples `VIDEO_SAMPLE_FRAMES` frames (default 5, evenly spaced, skipping first/last 5%) in a `frames` job after the scan, into the derived files (§4), and no closer than a frame apart, so a very short clip gives fewer. Each downstream stage runs over those frames. Aggregation rules: CLIP embedding = mean of frame embeddings; quality = median of frame scores; faces = union across frames (deduplicated per person); LLM tagging uses the most representative frame (closest to mean embedding).
+**Videos.** Get full parity with photos: `ffmpeg` samples `VIDEO_SAMPLE_FRAMES` frames (default 5, evenly spaced, skipping first/last 5%) in a `frames` job after the scan, into the derived files (§4), and no closer than a frame apart, so a very short clip gives fewer. Each downstream stage runs over those frames. Aggregation rules: CLIP embedding = mean of frame embeddings; quality = median of frame scores; faces = union across frames (deduplicated per person); LLM tagging uses the middle sampled frame, the one the thumbnail shows; captioning a video from several frames, so it says what happens, is #281.
 
 ### 6.2 Thumbnails & Atlases
 
@@ -271,7 +271,7 @@ metadata writes (high priority, small)
 - **Resource limits:** CPU and memory caps via Compose (`cpus:`, `mem_limit:`). `WORKER_THREADS` sets the worker's ONNX/BLAS threads, and `APP_THREADS` the API's, which default to the container's CPU cap (read from its cgroup), or with no cap to every core but one, left for the media server. More threads than the cap make BLAS far slower, not faster. ONNX Runtime ignores the OpenMP and BLAS thread variables, so every session must be created with `intra_op_num_threads=WORKER_THREADS`.
 - **Quiet hours:** optional `WORKER_QUIET_HOURS` lists the times when the household is using the host, in its local time (`TZ`), e.g. `Mon-Fri 17:00-02:00; Sat-Sun 07:00-02:00`. Each period names the days it starts on, and one whose end is at or before its start ends the next day. The whole worker stays idle during them, and a job already running finishes. Unset means it always runs.
 - **Pause / resume** from the UI or the command line, globally or per stage. A pause is stored in `worker_controls`, so it survives a restart, and a job already running finishes.
-- **Resumable:** job state is durable; the worker picks up where it left off after restart. Failed jobs retry with backoff, then park in an error list. A run cut short by the worker dying counts as a failed attempt, so a job that keeps killing the worker (e.g. running it out of memory) ends up parked rather than retried forever.
+- **Resumable:** job state is durable; the worker picks up where it left off after restart. Failed jobs retry with backoff, then park in an error list. A run cut short by the worker dying counts as a failed attempt, so a job that keeps killing the worker (e.g. running it out of memory) ends up parked rather than retried forever. A job that can't run because something it needs isn't answering (Ollama, for tagging) isn't a failure: it goes back in the queue, and its stage waits a while, from a minute up to 15, while the other stages run. The Activity page says why.
 - **Reconciled from outputs:** each stage queues the next when it finishes, so new items flow straight through. Behind that, the worker reconciles every per-item stage with what it has produced, at startup, after each walk and on `just worker reconcile`. Each per-item stage has a version and a fingerprint of the settings its output depends on (e.g. `CLIP_MODEL`), and a done job records the version it ran at and when its output last changed. A stage is due for an active item when every stage it reads from is done, and it has no done job at its current version newer than their output, and no parked job at that version. So a new stage, or a fix that bumps a version, re-runs on the existing library with no user action, then the stages after it, and a job lost in a crash is queued again. A run that reproduces its output keeps the old time, so a moved file, or one whose metadata alone changed, doesn't re-run the stages that read it; every scan queues a metadata read, though. A stage that runs for only some kinds of item (`frames`, for videos) is due only for those. Metadata writes and batch jobs aren't reconciled.
 
 ---
@@ -377,7 +377,7 @@ face_leases                        -- a face in the queue a reviewer is looking 
 
 tags
   item_id, tag, source (llm | user | imported), model, created_at, actor
-captions
+captions                           -- one per item and model; the newest is the item's
   item_id, text, model, created_at
 
 jobs                               -- error: retries after retry_at; parked: gave up
@@ -393,6 +393,9 @@ job_stats                          -- one row per stage per UTC hour; history, t
 
 worker_controls                    -- latest pause/resume per scope; no row = not paused
   scope (global | <stage>), paused, actor, changed_at
+
+stage_waits                        -- a stage not claimed until until_at, because what it
+  stage, reason, since_at, until_at --   needs isn't answering (Ollama, for tagging; §6.11)
 
 worker_heartbeat                   -- single row; stale seen_at = worker not running
   id, started_at, seen_at, stopped_at
