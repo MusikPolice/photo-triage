@@ -3,6 +3,7 @@
   import Confirm from "./Confirm.svelte";
   import Duplicates from "./Duplicates.svelte";
   import Home from "./Home.svelte";
+  import ModelTags from "./ModelTags.svelte";
   import People from "./People.svelte";
   import Quality from "./Quality.svelte";
   import StatusIndicator from "./StatusIndicator.svelte";
@@ -120,6 +121,8 @@
     <People {search} onNavigate={navigate} {feed} />
   {:else if route === "quality"}
     <Quality />
+  {:else if route === "tags"}
+    <ModelTags />
   {:else if route === "trash"}
     <Trash />
   {:else if route === "writes"}

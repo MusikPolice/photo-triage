@@ -158,6 +158,9 @@
           {#if stage.stage === "metadata_write"}
             <p class="runs"><a href={ROUTE_HREF.writes}>Write log</a></p>
           {/if}
+          {#if stage.stage === "llm_tag"}
+            <p class="runs"><a href={ROUTE_HREF.tags}>Tags from the model</a></p>
+          {/if}
         </li>
       {/each}
     </ul>
@@ -186,6 +189,9 @@
           {#if runs !== null}<p class="runs muted">{runs}</p>{/if}
           {#if stage.stage === "metadata_write"}
             <p class="runs"><a href={ROUTE_HREF.writes}>Write log</a></p>
+          {/if}
+          {#if stage.stage === "llm_tag"}
+            <p class="runs"><a href={ROUTE_HREF.tags}>Tags from the model</a></p>
           {/if}
         </li>
       {/each}
