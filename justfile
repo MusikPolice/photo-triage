@@ -61,14 +61,14 @@ sync:
 # Format and auto-fix lint where possible
 [working-directory: 'backend']
 fmt:
-    uv run --no-sync ruff format . ../scripts
-    uv run --no-sync ruff check --fix . ../scripts
+    uv run --no-sync ruff format . ../scripts ../tools
+    uv run --no-sync ruff check --fix . ../scripts ../tools
 
 # Formatting, lint, file-mutation guard, import contracts
 [working-directory: 'backend']
 lint:
-    uv run --no-sync ruff format --check . ../scripts
-    uv run --no-sync ruff check . ../scripts
+    uv run --no-sync ruff format --check . ../scripts ../tools
+    uv run --no-sync ruff check . ../scripts ../tools
     python3 ../scripts/check_file_mutation.py
     uv run --no-sync lint-imports
 

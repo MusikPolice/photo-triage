@@ -27,6 +27,7 @@ photo-triage/
     scripts/      screenshot.ts and shot-options.ts (`just shot`)
   docker/         Dockerfile, ollama.yaml (the Ollama service both Compose files extend), compose.dry-run.yaml, .dockerignore (an allowlist)
   scripts/        bootstrap.sh, tracker.py, dev.sh, stack.sh, e2e.sh, check_env.py, check_file_mutation.py, and the scripts the recipes below name
+  tools/          tag_agent.py: the tagging agent for other machines, standard library only (docs/tag-agent.md)
   .claude/skills/ plan-phase, work-issue, new-issue, grill-me (see CLAUDE.md)
   docs/
 ```
@@ -105,7 +106,7 @@ Where each feature's code lives:
 | Tags and write log | lightbox, `/writes` | `api/tags.py`, `api/metadata_writes.py` | `pipeline/writeback.py` |
 | Trash | `/trash` | `api/trash.py` | `files/trash.py` |
 | Tags from the model | `/tags` | `api/model_tags.py` | `tag_removals` keeps each removal's rows for Undo |
-| Other machines that tag | `/activity` (Machines) | `api/machines.py` | leases on `jobs` (`JobQueue.claim(machine_id=…)`, `release_expired`), `pipeline/tagging.py` stores their results |
+| Other machines that tag | `/activity` (Machines) | `api/machines.py` | leases on `jobs` (`JobQueue.claim(machine_id=…)`, `release_expired`), `pipeline/tagging.py` stores their results; the agent that runs on them is `tools/tag_agent.py` (standard library only), set up as [tag-agent.md](tag-agent.md) says |
 | Duplicate review | `/duplicates` | `api/duplicates.py` | leases a group for 10 minutes |
 | Quality review and Tune | `/quality` | `api/quality.py` | `flagging.py`, `tuning.py` |
 | People, cards, person view | `/people` | `api/faces.py` | `pipeline/background_faces.py`, `pipeline/face_crops.py`, `frontend/src/lib/people.ts` |
@@ -184,6 +185,7 @@ The layers and their rules are in dev-environment §6, the coverage gates in §8
 | Pure logic | pytest (+ Hypothesis) | Scoring, grouping, hashing, ETAs against quiet hours, parsing, search blending, the tagger's prompt and reply (`test_tagger.py`). Property-based where there are invariants. |
 | Database & migrations | pytest + Alembic | Every migration upgrades and downgrades, and `alembic check` agrees with the models. Migrations import only Alembic, SQLAlchemy and the standard library. |
 | Metadata write-back | pytest + real exiftool | Each field mapping (plan §6.10) round-trips on JPEG, HEIC, MOV and MP4 copies, leaving the content hash, inode and mtime (`test_metadata_writeback.py`). |
+| Tagging agent | pytest (+ Hypothesis), fake HTTP servers | `tools/tag_agent.py`'s busy checks and owner's hours, which must match `quiet_hours` (`test_tag_agent.py`), and its exchange with a fake NUC and Ollama (`test_tag_agent_flow.py`). |
 | Ollama client | pytest + a fake HTTP server | `OllamaTagger`'s requests, pulling once, timings, and unreachable told apart from a bad reply (`test_tagger_ollama.py`). |
 | Pipelines & worker | pytest + fake ML adapters | The worker `--once` over tier-1 fixtures: job states, stage order, resuming after a kill, retries and parking; tagging, its log lines and waiting for Ollama (`test_tagging.py`). |
 | ML adapters (model tier) | pytest `-m models` (`just test-models`) | Real models on fixtures, with tolerances: CLIP (`test_clip_model.py`, and search and neighbours through the API in `test_search_model.py` and `test_neighbours_model.py`), junk (`test_junk_model.py`), the aesthetic predictor (`test_aesthetic_model.py`), InsightFace with clustering and recognition (`test_faces_model.py`), and `OLLAMA_MODEL` tagging a face fixture (`test_tagger_model.py`, skipped when Ollama doesn't answer). Weights are cached; CI's Models job runs them on `main`. |
