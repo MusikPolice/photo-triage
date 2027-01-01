@@ -436,6 +436,10 @@ class Tag(Base):
     """
 
     __tablename__ = "tags"
+    __table_args__ = (
+        # Listing and removing the model's tags (#273): one source's rows, by tag.
+        sa.Index("ix_tags_source_tag", "source", "tag"),
+    )
 
     # The key also serves reading or replacing an item's tags from one source.
     item_id: Mapped[int] = mapped_column(
@@ -448,6 +452,21 @@ class Tag(Base):
     created_at: Mapped[dt.datetime] = mapped_column(UTCDateTime)
     actor: Mapped[str | None] = mapped_column(sa.String(255))
     """Who added it (plan §10), for `user` tags."""
+
+
+class TagRemoval(Base):
+    """A tag the model gave that someone removed from the library (plan §6.6, #273):
+    the `llm` rows it took, in `rows` (`item_id`, `model`, `created_at` each), so an
+    Undo can put exactly those back."""
+
+    __tablename__ = "tag_removals"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tag: Mapped[str] = mapped_column(sa.String(255))
+    rows: Mapped[list[dict[str, Any]]] = mapped_column(sa.JSON)
+    actor: Mapped[str] = mapped_column(sa.String(255))
+    removed_at: Mapped[dt.datetime] = mapped_column(UTCDateTime)
+    undone_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime)
 
 
 class Caption(Base):

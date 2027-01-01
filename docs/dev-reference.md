@@ -104,6 +104,7 @@ Where each feature's code lives:
 | Search, similar items | map panel, lightbox | `api/search.py`, `api/similarity.py` | `people_in_query` (`api/faces.py`) takes names out of a query; `keyword_query.py` builds the FTS5 terms for `item_text`, which triggers on `tags` and `captions` keep current (migration 0033) |
 | Tags and write log | lightbox, `/writes` | `api/tags.py`, `api/metadata_writes.py` | `pipeline/writeback.py` |
 | Trash | `/trash` | `api/trash.py` | `files/trash.py` |
+| Tags from the model | `/tags` | `api/model_tags.py` | `tag_removals` keeps each removal's rows for Undo |
 | Duplicate review | `/duplicates` | `api/duplicates.py` | leases a group for 10 minutes |
 | Quality review and Tune | `/quality` | `api/quality.py` | `flagging.py`, `tuning.py` |
 | People, cards, person view | `/people` | `api/faces.py` | `pipeline/background_faces.py`, `pipeline/face_crops.py`, `frontend/src/lib/people.ts` |

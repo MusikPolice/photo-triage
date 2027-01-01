@@ -584,6 +584,67 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/model-tags": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Model Tags
+     * @description The model's tags with how many items each is on, those starting with `q`
+     *     (ignoring case) if given.
+     */
+    get: operations["list_model_tags_api_model_tags_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/model-tags/removals/{removal_id}/undo": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Undo Removal
+     * @description Put a removed tag back on the items it was taken from, and queue their writes.
+     */
+    post: operations["undo_removal_api_model_tags_removals__removal_id__undo_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/model-tags/remove": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Remove Model Tag
+     * @description Take the tag off every item the model gave it to, and queue their writes.
+     */
+    post: operations["remove_model_tag_api_model_tags_remove_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/people": {
     parameters: {
       query?: never;
@@ -1468,6 +1529,18 @@ export interface components {
       /** Cluster Ids */
       cluster_ids: number[];
     };
+    /** ModelTag */
+    ModelTag: {
+      /** Items */
+      items: number;
+      /** Tag */
+      tag: string;
+    };
+    /** ModelTags */
+    ModelTags: {
+      /** Tags */
+      tags: components["schemas"]["ModelTag"][];
+    };
     /**
      * Moved
      * @description What a trash or restore request did, item by item.
@@ -1662,6 +1735,16 @@ export interface components {
       /** Reviewer */
       reviewer: string;
     };
+    /** RemovalUndone */
+    RemovalUndone: {
+      /** Restored */
+      restored: number;
+    };
+    /** RemoveTag */
+    RemoveTag: {
+      /** Tag */
+      tag: string;
+    };
     /** Renamed */
     Renamed: {
       /** Merged */
@@ -1809,6 +1892,15 @@ export interface components {
       item_ids: number[];
       /** Tag */
       tag: string;
+    };
+    /** TagRemoved */
+    TagRemoved: {
+      /** Kept */
+      kept: number;
+      /** Removal Id */
+      removal_id: number;
+      /** Removed */
+      removed: number;
     };
     /**
      * TagSource
@@ -3027,6 +3119,101 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["WriteLog"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  list_model_tags_api_model_tags_get: {
+    parameters: {
+      query?: {
+        q?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ModelTags"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  undo_removal_api_model_tags_removals__removal_id__undo_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        removal_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["RemovalUndone"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  remove_model_tag_api_model_tags_remove_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["RemoveTag"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["TagRemoved"];
         };
       };
       /** @description Validation Error */

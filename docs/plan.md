@@ -180,7 +180,7 @@ The lowest-priority pipeline stage. For each item, send an image (or representat
 
 If faces in the image are already labeled, names are included in the prompt context so the caption can use them.
 
-Tags are written **flat, mixed with existing keywords** (§6.10), and accumulate across runs. Each tagging queues one write of the item's whole keyword list (the file's keywords, people's names and the model's tags) and its caption. The caption replaces a description already in the file by default, the old one kept in the write log: `CAPTION_WRITES` (§9) can instead write only where there's none, a camera placeholder or one the app wrote (`empty`), or keep captions in the database (`off`). SQLite records every tag the app has written (item, tag, source, model, timestamp) so that AI-added tags can be listed or removed later, even though the file doesn't distinguish them.
+Tags are written **flat, mixed with existing keywords** (§6.10), and accumulate across runs. Each tagging queues one write of the item's whole keyword list (the file's keywords, people's names and the model's tags) and its caption. The caption replaces a description already in the file by default, the old one kept in the write log: `CAPTION_WRITES` (§9) can instead write only where there's none, a camera placeholder or one the app wrote (`empty`), or keep captions in the database (`off`). SQLite records every tag the app has written (item, tag, source, model, timestamp) so that AI-added tags can be listed or removed later, even though the file doesn't distinguish them. The Tags page (linked from the tagging row on the Activity page) lists the model's tags, most used first; removing one takes it off every item the model gave it to, unless the file or a person has it there too, and Undo puts it back.
 
 **Throughput reality check.** Gemma 3 4B tags about 1 item a minute on the NUC's CPU, so a first pass over 33,000 items takes about five weeks of the worker's hours. An 8 GB GPU does about 19 a minute. This is why search must not depend on tagging, why quiet hours are optional (§6.11), and why the progress UI (§7) must give an honest ETA.
 
@@ -378,6 +378,9 @@ face_leases                        -- a face in the queue a reviewer is looking 
 
 tags
   item_id, tag, source (llm | user | imported), model, created_at, actor
+tag_removals                       -- a model tag someone removed: the llm rows it took,
+  id, tag, rows (json), actor,      --   for Undo (§6.6)
+  removed_at, undone_at
 item_text                          -- FTS5: each item's tags and newest caption, for
   rowid = item id, tags, caption    --   keyword search (§6.5); kept current by triggers
 captions                           -- one per item and model; the newest is the item's

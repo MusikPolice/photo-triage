@@ -11,6 +11,7 @@ export const ROUTE_HREF = {
   duplicates: "/duplicates",
   people: "/people",
   quality: "/quality",
+  tags: "/tags",
   trash: "/trash",
   writes: "/writes",
 } as const;
