@@ -65,5 +65,6 @@ def terms(text: str) -> list[str]:
 
 
 def match(term: str) -> str:
-    """`term` as an FTS5 string: in double quotes, any inside doubled."""
-    return '"' + term.replace('"', '""') + '"'
+    """`term` as an FTS5 string: in double quotes, any inside doubled, and without NUL
+    characters, which end a string in SQLite's parser."""
+    return '"' + term.replace("\x00", "").replace('"', '""') + '"'
