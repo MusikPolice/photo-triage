@@ -26,7 +26,16 @@ from photo_triage.api.deps import (
     get_settings,
 )
 from photo_triage.api.feed import Feed
-from photo_triage.db.models import Item, Job, JobStats, JobStatus, StageWait
+from photo_triage.db.models import (
+    DuplicateGroup,
+    GroupStatus,
+    Item,
+    ItemStatus,
+    Job,
+    JobStats,
+    JobStatus,
+    StageWait,
+)
 from photo_triage.eta import finish_at
 from photo_triage.pipeline.thumbnails import Thumbnail, thumbnail_path
 from photo_triage.settings import Settings
@@ -123,8 +132,25 @@ class LibraryEta(BaseModel):
     """A stage with work has no throughput yet, so its work isn't counted."""
 
 
+class Coverage(BaseModel):
+    """What can be done yet (plan §7, "Library coverage summary")."""
+
+    active_items: int
+    """Items in the library: the whole for the shares below."""
+    embedded: int
+    """Items with CLIP done: on the map and found by search. At most `active_items`."""
+    faces: int
+    """Items looked at for faces. At most `active_items`."""
+    tagged: int
+    """Items the model has tagged. At most `active_items`."""
+    duplicate_groups: int
+    duplicate_groups_reviewed: int
+    """Groups resolved: kept, or the rest sent to the trash."""
+
+
 class Activity(BaseModel):
     worker: WorkerActivity
+    coverage: Coverage | None = None
     stages: list[StageActivity]
     """In priority order."""
     library_eta: LibraryEta | None = None
@@ -258,6 +284,7 @@ def read_activity(
     ]
     ahead = work_ahead(rows, throughputs)
     return Activity(
+        coverage=read_coverage(session, counts),
         layout_version=session.scalar(latest_version()),
         atlas_version=current_set(settings.derived_dir),
         worker=WorkerActivity(
@@ -273,6 +300,47 @@ def read_activity(
             for row in rows
         ],
         library_eta=None if held else library_eta(settings, now, ahead),
+    )
+
+
+def read_coverage(session: Session, counts: JobCounts) -> Coverage:
+    """The coverage figures. Each stage's share is its done jobs, from `counts` (one
+    indexed count per stage and status, already read for the stage rows), against
+    the active items (`ix_items_status`), at most all of them: an item trashed after
+    it was done still counts until it's purged, which overstates a share by at most
+    the size of the trash. Counting only active items' jobs took 55 ms on the real
+    library, which every recount would pay. The groups come from
+    `ix_duplicate_groups_status_id`."""
+
+    def groups(*statuses: GroupStatus) -> sa.ScalarSelect[int]:
+        return (
+            sa.select(sa.func.count())
+            .select_from(DuplicateGroup)
+            .where(DuplicateGroup.status.in_(statuses))
+            .scalar_subquery()
+        )
+
+    active, all_groups, reviewed = session.execute(
+        sa.select(
+            sa.select(sa.func.count())
+            .select_from(Item)
+            .where(Item.status == ItemStatus.ACTIVE)
+            .scalar_subquery(),
+            groups(*GroupStatus),
+            groups(GroupStatus.RESOLVED),
+        )
+    ).one()
+
+    def done(stage: Stage) -> int:
+        return min(counts.get((stage, JobStatus.DONE), 0), active)
+
+    return Coverage(
+        active_items=active,
+        embedded=done(Stage.CLIP),
+        faces=done(Stage.FACES),
+        tagged=done(Stage.LLM_TAG),
+        duplicate_groups=all_groups,
+        duplicate_groups_reviewed=reviewed,
     )
 
 

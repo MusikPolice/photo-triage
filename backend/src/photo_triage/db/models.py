@@ -174,8 +174,9 @@ class Item(Base):
     last_seen_at: Mapped[dt.datetime] = mapped_column(UTCDateTime)
     missing_since: Mapped[dt.datetime | None] = mapped_column(UTCDateTime)
     status: Mapped[ItemStatus] = mapped_column(
-        _enum(ItemStatus, "item_status"), default=ItemStatus.ACTIVE
+        _enum(ItemStatus, "item_status"), default=ItemStatus.ACTIVE, index=True
     )
+    """Indexed for the Activity page's coverage counts, which count active items."""
 
 
 class ItemFrame(Base):

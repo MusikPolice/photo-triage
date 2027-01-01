@@ -5,6 +5,7 @@
   import { ROUTE_HREF } from "./lib/route";
   import {
     barTone,
+    coverageLine,
     doneOfTotal,
     formatCount,
     formatPercent,
@@ -96,6 +97,9 @@
   {#if failure !== null}
     <p class="failure" role="alert">{failure}</p>
   {/if}
+
+  {@const coverage = coverageLine(activity.coverage)}
+  {#if coverage !== null}<p class="coverage">{coverage}</p>{/if}
 
   <h2>Working</h2>
   {@const library = libraryEta(activity.library_eta, now)}
@@ -292,6 +296,11 @@
 
   .waiting {
     overflow-wrap: anywhere;
+  }
+
+  .coverage {
+    margin: 0 0 0.75rem;
+    font-size: 0.875rem;
   }
 
   .tag {

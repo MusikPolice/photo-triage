@@ -1208,6 +1208,7 @@ export interface components {
     Activity: {
       /** Atlas Version */
       atlas_version: number | null;
+      coverage?: components["schemas"]["Coverage"] | null;
       /** Layout Version */
       layout_version: number | null;
       library_eta?: components["schemas"]["LibraryEta"] | null;
@@ -1324,6 +1325,24 @@ export interface components {
     ConfirmUndone: {
       /** Face Id */
       face_id: number;
+    };
+    /**
+     * Coverage
+     * @description What can be done yet (plan §7, "Library coverage summary").
+     */
+    Coverage: {
+      /** Active Items */
+      active_items: number;
+      /** Duplicate Groups */
+      duplicate_groups: number;
+      /** Duplicate Groups Reviewed */
+      duplicate_groups_reviewed: number;
+      /** Embedded */
+      embedded: number;
+      /** Faces */
+      faces: number;
+      /** Tagged */
+      tagged: number;
     };
     /**
      * CurrentItem

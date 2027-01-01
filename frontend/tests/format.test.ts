@@ -10,6 +10,7 @@ import {
   libraryEta,
   formatRate,
   formatSpan,
+  coverageLine,
   formatWhen,
   groupStages,
   fraction,
@@ -187,8 +188,49 @@ describe("formatSpan", () => {
     [3 * 3_600_000, "3 h"],
     [35 * 3_600_000, "35 h"],
     [60 * 3_600_000, "2.5 days"],
+    [14 * 24 * 3_600_000, "14 days"],
+    [15 * 24 * 3_600_000, "2 weeks"],
+    [48.5 * 24 * 3_600_000, "7 weeks"],
+    [61 * 24 * 3_600_000, "9 weeks"],
+    [62 * 24 * 3_600_000, "2 months"],
+    [200 * 24 * 3_600_000, "7 months"],
   ])("%i ms is %s", (ms, text) => {
     expect(formatSpan(ms, TORONTO)).toBe(text);
+  });
+});
+
+describe("coverageLine", () => {
+  const coverage = {
+    active_items: 1000,
+    embedded: 1000,
+    faces: 645,
+    tagged: 3,
+    duplicate_groups: 140,
+    duplicate_groups_reviewed: 12,
+  };
+
+  it("says what can be done yet", () => {
+    expect(coverageLine(coverage, TORONTO)).toBe(
+      "Map & search: 100% · Faces detected: 64% · Tagged: <1% · " +
+        "Duplicates reviewed: 12 of 140 groups",
+    );
+  });
+
+  it("says what hasn't started, and rounds down so 100% means all", () => {
+    expect(
+      coverageLine(
+        { ...coverage, embedded: 999, faces: 0, tagged: 0, duplicate_groups: 0 },
+        TORONTO,
+      ),
+    ).toBe(
+      "Map & search: 99% · Faces detected: not started · Tagged: not started · " +
+        "Duplicates reviewed: none found yet",
+    );
+  });
+
+  it("is null with nothing in the library, or no figures", () => {
+    expect(coverageLine({ ...coverage, active_items: 0 }, TORONTO)).toBeNull();
+    expect(coverageLine(null)).toBeNull();
   });
 });
 
