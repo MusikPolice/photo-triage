@@ -167,7 +167,7 @@ Hybrid query pipeline:
 1. **Person filter** — names that match labeled people become hard filters (`PersonInImage`).
 2. **Keyword match** — terms matched against LLM tags, captions, and existing keywords (SQLite FTS5).
 3. **CLIP similarity** — the full query text is embedded with CLIP's text encoder and scored against all image embeddings.
-4. Scores are blended (keyword hits boost CLIP rank); results above a similarity floor are "matches" for highlighting.
+4. Scores are blended: an item's CLIP score plus a keyword boost (0.1 until calibrated) times the share of the query's words in its tags or caption. Results above a similarity floor, and every item with a keyword hit, are "matches" for highlighting.
 
 Search works from day one on CLIP alone and improves as LLM tagging and face labeling progress.
 
@@ -378,6 +378,8 @@ face_leases                        -- a face in the queue a reviewer is looking 
 
 tags
   item_id, tag, source (llm | user | imported), model, created_at, actor
+item_text                          -- FTS5: each item's tags and newest caption, for
+  rowid = item id, tags, caption    --   keyword search (§6.5); kept current by triggers
 captions                           -- one per item and model; the newest is the item's
   item_id, text, model, created_at
 

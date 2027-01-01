@@ -101,7 +101,7 @@ Where each feature's code lives:
 | Feature | Page | API | Logic |
 |---|---|---|---|
 | Map, colour by, lasso | `/` | `api/map_points.py`, `api/atlases.py` | `frontend/src/lib/map-colours.ts` |
-| Search, similar items | map panel, lightbox | `api/search.py`, `api/similarity.py` | `people_in_query` (`api/faces.py`) takes names out of a query |
+| Search, similar items | map panel, lightbox | `api/search.py`, `api/similarity.py` | `people_in_query` (`api/faces.py`) takes names out of a query; `keyword_query.py` builds the FTS5 terms for `item_text`, which triggers on `tags` and `captions` keep current (migration 0033) |
 | Tags and write log | lightbox, `/writes` | `api/tags.py`, `api/metadata_writes.py` | `pipeline/writeback.py` |
 | Trash | `/trash` | `api/trash.py` | `files/trash.py` |
 | Duplicate review | `/duplicates` | `api/duplicates.py` | leases a group for 10 minutes |
