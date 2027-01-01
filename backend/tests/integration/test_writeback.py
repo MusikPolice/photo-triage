@@ -85,7 +85,14 @@ class Writes:
             session.expunge(job)
             return job
 
-    def run(self, item_id: int, writer: Any, *, enabled: bool = True) -> None:
+    def run(
+        self,
+        item_id: int,
+        writer: Any,
+        *,
+        enabled: bool = True,
+        caption_writes: writeback.CaptionWrites = "overwrite",
+    ) -> None:
         writeback.apply(
             self.sessions,
             self.job(item_id),
@@ -93,6 +100,7 @@ class Writes:
             self.settings.photo_dir,
             enabled=enabled,
             now=NOW,
+            caption_writes=caption_writes,
         )
 
     def log(self, item_id: int) -> list[MetadataWrite]:
@@ -327,3 +335,110 @@ def test_a_write_needs_a_field(writes: Writes) -> None:
 
     with pytest.raises(ValueError, match="at least one field"):
         writes.queue_write(item_id)
+
+
+# --- Captions (#269) --------------------------------------------------------------
+
+CAPTION = "A dog runs along the beach, à la plage, at sunset."
+
+
+def _describe(exiftool: ExifTool, path: Path, text: str) -> None:
+    """Give the file a description of its own, as another tool would."""
+    exiftool.write(path, [f"-XMP-dc:Description={text}", f"-EXIF:ImageDescription={text}"])
+
+
+@pytest.mark.parametrize("container", SOURCES)
+def test_a_caption_round_trips(
+    writes: Writes, exiftool: ExifTool, settings: Settings, container: str
+) -> None:
+    item_id = writes.item(SOURCES[container])
+    path = settings.photo_dir / SOURCES[container]
+    writes.queue_write(item_id, caption=[CAPTION])
+
+    writes.run(item_id, exiftool)
+
+    assert writeback.read_fields(exiftool, path)[Field.CAPTION] == [CAPTION]
+    read = exiftool.read(path, list(writeback.CAPTION_TAGS))
+    described = {k.split(":")[-1]: v for k, v in read.items() if k != "SourceFile"}
+    assert described.get("Description") == CAPTION
+    # EXIF's description in a photo; QuickTime has none.
+    assert described.get("ImageDescription") == (None if container in ("mov", "mp4") else CAPTION)
+    assert path.stat().st_mtime_ns == OLD_NS
+
+
+def test_overwrite_replaces_a_description_and_the_log_keeps_it(
+    writes: Writes, exiftool: ExifTool, settings: Settings
+) -> None:
+    item_id = writes.item(SOURCES["jpeg"])
+    path = settings.photo_dir / SOURCES["jpeg"]
+    _describe(exiftool, path, "Grandma's 80th, the garden")
+    writes.queue_write(item_id, actor=None, caption=[CAPTION])
+
+    writes.run(item_id, exiftool, caption_writes="overwrite")
+
+    assert writeback.read_fields(exiftool, path)[Field.CAPTION] == [CAPTION]
+    [entry] = writes.log(item_id)
+    assert entry.before == {"caption": ["Grandma's 80th, the garden"]}
+    assert entry.after == {"caption": [CAPTION]}
+
+
+@pytest.mark.parametrize(
+    ("existing", "written"),
+    [
+        (None, True),  # no description
+        ("OLYMPUS DIGITAL CAMERA", True),  # a camera's placeholder
+        ("  sony   dsc ", True),
+        ("Grandma's 80th, the garden", False),  # someone wrote it
+    ],
+)
+def test_empty_writes_only_over_nothing_or_a_placeholder(
+    writes: Writes,
+    exiftool: ExifTool,
+    settings: Settings,
+    existing: str | None,
+    written: bool,
+) -> None:
+    item_id = writes.item(SOURCES["jpeg"])
+    path = settings.photo_dir / SOURCES["jpeg"]
+    if existing is not None:
+        _describe(exiftool, path, existing)
+    writes.queue_write(item_id, actor=None, caption=[CAPTION], tags=["dog"])
+
+    writes.run(item_id, exiftool, caption_writes="empty")
+
+    fields = writeback.read_fields(exiftool, path)
+    kept = [existing.strip()] if existing else []
+    assert fields[Field.CAPTION] == ([CAPTION] if written else kept)
+    assert fields[Field.TAGS] == ["dog"]  # the rest of the write is made either way
+    # A caption not written isn't in the log, where it would read as written.
+    [entry] = writes.log(item_id)
+    assert ("caption" in entry.fields) == written
+
+
+def test_empty_replaces_a_caption_this_app_wrote(
+    writes: Writes, exiftool: ExifTool, settings: Settings
+) -> None:
+    item_id = writes.item(SOURCES["jpeg"])
+    path = settings.photo_dir / SOURCES["jpeg"]
+    writes.queue_write(item_id, actor=None, caption=["A dog on a beach."])
+    writes.run(item_id, exiftool, caption_writes="empty")
+    writes.queue_write(item_id, actor=None, caption=[CAPTION])
+
+    writes.run(item_id, exiftool, caption_writes="empty")
+
+    assert writeback.read_fields(exiftool, path)[Field.CAPTION] == [CAPTION]
+
+
+def test_off_writes_no_caption(writes: Writes, exiftool: ExifTool, settings: Settings) -> None:
+    item_id = writes.item(SOURCES["jpeg"])
+    path = settings.photo_dir / SOURCES["jpeg"]
+    writes.queue_write(item_id, actor=None, caption=[CAPTION], tags=["dog"])
+
+    writes.run(item_id, exiftool, caption_writes="off")
+
+    fields = writeback.read_fields(exiftool, path)
+    assert fields[Field.CAPTION] == []
+    assert fields[Field.TAGS] == ["dog"]
+    [entry] = writes.log(item_id)
+    assert "caption" not in (entry.after or {})
+    assert "caption" not in entry.fields

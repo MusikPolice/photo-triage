@@ -23,6 +23,12 @@ Fields, and where each goes, by container (plan §6.10's table):
   photo-triage's (`photo_triage.pipeline.regions` imports every one), and every
   other region, unnamed or of another type, stays as it was, as does the file's
   `AppliedToDimensions` (the picture's stored size, if it had none).
+- `caption`, one description or none: `XMP-dc:Description` everywhere, and
+  `EXIF:ImageDescription` in a JPEG or HEIC too. What it does to a description the
+  file already has is `CAPTION_WRITES`' choice, made when the write is applied
+  (`caption_allowed`): `overwrite` replaces it, `empty` writes only over nothing, a
+  camera's placeholder (`CAMERA_PLACEHOLDERS`) or a caption this app wrote, and
+  `off` writes none. The description replaced is in the write log.
 
 A field's value is otherwise the whole new value: the tags written replace the
 file's. People's names go into the tags too (`photo_triage.pipeline.people_writes`).
@@ -34,7 +40,7 @@ import os
 from collections.abc import Mapping, Sequence
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import sqlalchemy as sa
 from sqlalchemy.orm import Session, sessionmaker
@@ -54,6 +60,31 @@ from photo_triage.worker.queue import JobQueue, Stage
 
 logger = logging.getLogger(__name__)
 
+CAPTION_TAGS = ("XMP-dc:Description", "EXIF:ImageDescription")
+"""Where a file's description is read from, the first with a value."""
+
+CaptionWrites = Literal["overwrite", "empty", "off"]
+
+CAMERA_PLACEHOLDERS = frozenset(
+    {
+        "olympus digital camera",
+        "sony dsc",
+        "kodak digital still camera",
+        "digital camera",
+        "minolta digital camera",
+        "samsung digital camera",
+        "samsung camera pictures",
+        "default",
+        "untitled",
+        "<untitled>",
+        "image",
+        "picture",
+    }
+)
+"""Descriptions cameras write by themselves, compared ignoring case and spaces: the
+make or model, or a generic word, not something a person wrote. With
+`CAPTION_WRITES=empty` the model's caption replaces them as it does an empty one."""
+
 
 class Field(StrEnum):
     TAGS = "tags"
@@ -62,6 +93,7 @@ class Field(StrEnum):
     PEOPLE_DROPPED = "people_dropped"
     """Not a field of the file: the names `people` takes out of it."""
     REGIONS = "regions"
+    CAPTION = "caption"
 
 
 Fields = Mapping[Field, list[Any]]
@@ -133,7 +165,35 @@ def exiftool_args(
         has_regions = region_info is not None and region_info.get("RegionList")
         info = _struct(region_info) if has_regions else ""
         args.append(f"-{REGION_TAG}={info}")
+    if (caption := fields.get(Field.CAPTION)) is not None:
+        text = str(caption[0]) if caption else ""
+        args.append(f"-XMP-dc:Description={text}")
+        if kind != Container.QUICKTIME:
+            args.append(f"-EXIF:ImageDescription={text}")
     return args
+
+
+def is_placeholder(description: str) -> bool:
+    """Whether a file's description is empty or a camera's placeholder."""
+    return " ".join(description.lower().split()) in CAMERA_PLACEHOLDERS | {""}
+
+
+def caption_allowed(
+    session: Session, item_id: int, current: Sequence[Any], policy: CaptionWrites
+) -> bool:
+    """Whether `CAPTION_WRITES` lets a caption replace the file's description,
+    `current` (none, or one)."""
+    if policy == "off":
+        return False
+    if policy == "overwrite" or not current or is_placeholder(str(current[0])):
+        return True
+    # `empty`: also over a caption this app wrote, as the write log has it.
+    written = session.scalars(
+        sa.select(MetadataWrite.after).where(
+            MetadataWrite.item_id == item_id, MetadataWrite.status == WriteStatus.APPLIED
+        )
+    )
+    return any(list((after or {}).get(Field.CAPTION, [])) == list(current) for after in written)
 
 
 def _struct(value: Any) -> str:
@@ -223,7 +283,7 @@ def read_state(
     writer: MetadataWriter, path: Path
 ) -> tuple[dict[Field, list[Any]], dict[str, Any] | None]:
     """The file's current values of every field, and its whole `RegionInfo`."""
-    tags = writer.read(path, [*KEYWORD_TAGS, REVIEWED_TAG, PEOPLE_TAG, REGION_TAG])
+    tags = writer.read(path, [*KEYWORD_TAGS, REVIEWED_TAG, PEOPLE_TAG, REGION_TAG, *CAPTION_TAGS])
     infos: list[Mapping[str, Any]] = [
         v  # pyright: ignore[reportUnknownVariableType]
         for v in values(tags, REGION_TAG)
@@ -239,8 +299,19 @@ def read_state(
         Field.REVIEWED: list(reviewed_kinds(tags)),
         Field.PEOPLE: list(dict.fromkeys(people)),
         Field.REGIONS: file_regions(info),
+        Field.CAPTION: _caption(tags),
     }
     return fields, info
+
+
+def _caption(tags: Mapping[str, Any]) -> list[str]:
+    """The file's description, from the first of `CAPTION_TAGS` with one."""
+    for tag in CAPTION_TAGS:
+        for value in values(tags, tag):
+            text = str(value).strip()
+            if text:
+                return [text]
+    return []
 
 
 def apply(
@@ -251,10 +322,12 @@ def apply(
     *,
     enabled: bool,
     now: dt.datetime,
+    caption_writes: CaptionWrites = "overwrite",
 ) -> None:
     """Make, or with `enabled` off log as a dry run, every write queued for `job`'s
     item, in one exiftool call. Raises `MetadataError` if exiftool fails, after
-    marking the writes `error`, so the job is retried and they're made then."""
+    marking the writes `error`, so the job is retried and they're made then.
+    `caption_writes` decides whether a caption may replace the file's description."""
     assert job.item_id is not None
     with sessions() as session:
         item = session.get(Item, job.item_id)
@@ -274,6 +347,21 @@ def apply(
         return
 
     current, region_info = read_state(writer, path)
+    wants_caption = any(Field.CAPTION in fields for _, fields in asked)
+    if wants_caption:
+        with sessions() as session:
+            captions_allowed = caption_allowed(
+                session, job.item_id, current[Field.CAPTION], caption_writes
+            )
+        if not captions_allowed:
+            logger.info(
+                "Item %d keeps its description (CAPTION_WRITES=%s)", job.item_id, caption_writes
+            )
+            # Not written, so not in the log either: it would read as if it had been.
+            _drop_caption(sessions, [i for i, fields in asked if Field.CAPTION in fields])
+            asked = [(i, {k: v for k, v in f.items() if k != Field.CAPTION}) for i, f in asked]
+    else:
+        captions_allowed = False
     # Each write's before is the value the writes ahead of it leave, so the log reads
     # as a sequence even when they're made together.
     logs: dict[int, tuple[dict[str, Any], dict[str, Any]]] = {}
@@ -283,7 +371,7 @@ def apply(
         after: dict[str, Any] = {}
         dropped = set(fields.get(Field.PEOPLE_DROPPED, []))
         for name, asked_value in fields.items():
-            if name == Field.PEOPLE_DROPPED:
+            if name == Field.PEOPLE_DROPPED or (name == Field.CAPTION and not captions_allowed):
                 continue
             value = asked_value
             if name == Field.PEOPLE:
@@ -322,6 +410,15 @@ def apply(
             item.file_mtime_ns = stat.st_mtime_ns
         _mark(session, logs, WriteStatus.APPLIED, now)
     logger.info("Wrote item %d's %s", job.item_id, ", ".join(changed) or "metadata (no change)")
+
+
+def _drop_caption(sessions: sessionmaker[Session], write_ids: Sequence[int]) -> None:
+    """Take the caption out of these writes, which `CAPTION_WRITES` doesn't let make."""
+    with sessions.begin() as session:
+        for write_id in write_ids:
+            write = session.get(MetadataWrite, write_id)
+            if write is not None:
+                write.fields = {k: v for k, v in write.fields.items() if k != Field.CAPTION}
 
 
 def _pending(session: Session, item_id: int) -> list[MetadataWrite]:

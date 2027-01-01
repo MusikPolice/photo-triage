@@ -41,6 +41,7 @@ const FIELD_LABELS: Record<string, string> = {
   reviewed: "Reviewed",
   people: "People",
   regions: "Face regions",
+  caption: "Caption",
 };
 
 /** Fields a write asks for that aren't in the file: `people_dropped` says which

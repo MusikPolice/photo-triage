@@ -66,6 +66,17 @@ describe("people's writes", () => {
       { label: "Face regions", before: "none", after: "Ada (41%, 25%)" },
     ]);
   });
+
+  it("shows the caption a write replaced", () => {
+    const captioned = write({
+      fields: { caption: ["A dog on a beach."] },
+      before: { caption: ["Grandma's 80th"] },
+      after: { caption: ["A dog on a beach."] },
+    });
+    expect(fieldChanges(captioned)).toEqual([
+      { label: "Caption", before: "Grandma's 80th", after: "A dog on a beach." },
+    ]);
+  });
 });
 
 describe("formatValue", () => {

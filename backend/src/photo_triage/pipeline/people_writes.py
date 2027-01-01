@@ -52,6 +52,13 @@ def names(session: Session, item_id: int) -> list[str]:
     )  # pyright: ignore[reportReturnType]
 
 
+def keywords(session: Session, item_id: int, people: Iterable[str]) -> list[str]:
+    """The item's whole keyword list, as its file should have it: every tag it has,
+    from the file, a person or the model, and the people's names, flat."""
+    tags = session.scalars(sa.select(Tag.tag).where(Tag.item_id == item_id).distinct())
+    return sorted(set(tags) | set(people), key=lambda t: (t.lower(), t))
+
+
 def regions(session: Session, item: Item) -> list[dict[str, object]]:
     """The item's named faces as MWG areas in the picture as stored."""
     rows = session.execute(
@@ -102,12 +109,10 @@ def queue_people_writes(
         gone = sorted(set((dropped or {}).get(item_id, ())) - set(people))
         if gone:
             session.execute(sa.delete(Tag).where(Tag.item_id == item_id, Tag.tag.in_(gone)))
-        tags = list(session.scalars(sa.select(Tag.tag).where(Tag.item_id == item_id).distinct()))
-        keywords = sorted(set(tags) | set(people), key=lambda t: (t.lower(), t))
         fields: dict[writeback.Field, list[object]] = {
             writeback.Field.PEOPLE: list(people),
             writeback.Field.PEOPLE_DROPPED: list(gone),
-            writeback.Field.TAGS: list(keywords),
+            writeback.Field.TAGS: list[object](keywords(session, item_id, people)),
         }
         if item.media_type == MediaType.PHOTO:
             fields[writeback.Field.REGIONS] = list(regions(session, item))
