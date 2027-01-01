@@ -22,8 +22,11 @@ test("a queued tag change shows in the write log as a dry run, before and after"
   const id = target.id;
   const change = (action: "add" | "remove") =>
     request.post("/api/tags", { data: { item_ids: [id], tag: "e2e log", action } });
-  // Before is as the file has it, in its own order.
+  // Before is as the file has it, in its own order: the fixture's keywords
+  // (make_synthetic_fixtures.py). The item's tags also hold the fake tagger's, which
+  // are in the database but not the file, since writes are dry runs here.
   const sorted = (text: string) => text.split(", ").sort();
+  const inFile = ["beach", "sunset", "café"];
   // A tag write keeps the names of the people in the photo among the keywords
   // (#208), and the People specs before this one may have named its face.
   const after = [...new Set([...target.tags, ...target.people.map((p) => p.name), "e2e log"])]
@@ -54,7 +57,7 @@ test("a queued tag change shows in the write log as a dry run, before and after"
     }).toPass({ timeout: 30_000 });
     await expect(entry).toContainText("metadata/keywords.jpg");
     await expect(entry).toContainText("Dry run");
-    expect(sorted(await entry.getByTitle("Before").innerText())).toEqual([...target.tags].sort());
+    expect(sorted(await entry.getByTitle("Before").innerText())).toEqual([...inFile].sort());
     await expect(entry.getByTitle("After")).toHaveText(after);
   } finally {
     expect((await change("remove")).ok()).toBe(true);
