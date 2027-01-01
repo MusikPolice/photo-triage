@@ -40,6 +40,17 @@ def _render_item(kind: str, obj: Any, _context: AutogenContext) -> str | Literal
     return False
 
 
+FTS_TABLE = "item_text"
+"""The keyword search index (migration 0033): an FTS5 virtual table, with shadow
+tables of its own, none of which the models describe."""
+
+
+def _include_name(name: str | None, type_: str, _parents: Any) -> bool:
+    """Leave the FTS5 index and its shadow tables out of autogenerate and `alembic
+    check`: they're made by hand in their migration."""
+    return not (type_ == "table" and name is not None and name.startswith(FTS_TABLE))
+
+
 def run_migrations() -> None:
     engine = _engine()
     with engine.connect() as connection:
@@ -49,6 +60,7 @@ def run_migrations() -> None:
             # SQLite can't alter most columns in place; batch mode copies the table.
             render_as_batch=True,
             render_item=_render_item,
+            include_name=_include_name,
             # Set by the migrate command, to log each migration it applies.
             on_version_apply=config.attributes.get("on_version_apply"),
         )

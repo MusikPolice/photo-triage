@@ -53,3 +53,23 @@ test("a search highlights its matches in place, and clearing it restores the map
   await expect(page.getByRole("status")).toHaveCount(0);
   expect(await highlightedIds(page)).toEqual([]);
 });
+
+test("a keyword in an item's tags makes it a match even where CLIP scores it low", async ({
+  page,
+  request,
+}) => {
+  const done = await waitUntilProcessed(request);
+  await page.goto("/");
+  await expect.poll(async () => (await mapState(page)).version).toBe(done.layout_version);
+  const onMap = (await mapState(page)).visible;
+
+  // The fake tagger tags every item "fake", and FakeClip alone matches about half
+  // of them, so the keyword is what makes every item on the map a match.
+  const box = page.getByRole("searchbox", { name: "Search the library" });
+  await box.fill("fake");
+  await box.press("Enter");
+
+  await expect(page.getByRole("status")).toContainText("matches");
+  const lit = new Set(await highlightedIds(page));
+  expect(onMap.filter((id) => !lit.has(id))).toEqual([]);
+});
