@@ -240,6 +240,7 @@ def build_runners(
             settings.photo_dir,
             enabled=settings.exif_writes_enabled,
             now=clock(),
+            caption_writes=settings.caption_writes,
         )
 
     def run_frames(job: Job) -> bool | None:
@@ -349,6 +350,8 @@ def build_runners(
             clock(),
             log,
             time.monotonic,
+            queue,
+            write_caption=settings.caption_writes != "off",
         )
 
     def run_layout(job: Job) -> None:

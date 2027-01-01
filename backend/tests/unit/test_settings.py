@@ -53,6 +53,7 @@ PUBLIC_SETTINGS = {
     "face_match_borderline",
     "trash_retention_days",
     "exif_writes_enabled",
+    "caption_writes",
     "worker_noop_stage",
     "worker_fake_clip",
     "fake_now",

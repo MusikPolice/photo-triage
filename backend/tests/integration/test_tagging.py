@@ -20,6 +20,7 @@ from photo_triage.db.models import (
     Item,
     Job,
     JobStatus,
+    MetadataWrite,
     Person,
     StageWait,
     Tag,
@@ -34,6 +35,7 @@ from photo_triage.ml.tagger import (
     Tagging,
     Timings,
 )
+from photo_triage.pipeline.tagging import people_in
 from photo_triage.settings import Settings
 from photo_triage.worker import waits
 from photo_triage.worker.__main__ import main
@@ -147,6 +149,9 @@ def test_the_people_named_reach_the_prompt_and_tags_accumulate(
             )
         )
         caption = session.get_one(Caption, (item_id, "fake")).text
+        last = [w for w in _queued_writes(session, item_id) if "caption" in w][-1]
+    # The person's name goes to the file in the same keyword list as the model's tags.
+    assert {"Ada", "beach", "sunset"} <= set(last["tags"])
     # The first run's tags are kept, the second's added.
     assert {"fake", "beach", "sunset"} <= tags
     assert caption.endswith(" with Ada. Again.")
@@ -239,3 +244,49 @@ def test_an_items_captions_are_read_by_key(migrated: Engine) -> None:
     with migrated.connect() as conn:
         details = [row[3] for row in conn.exec_driver_sql(f"EXPLAIN QUERY PLAN {sql}")]
     assert any("USING INDEX sqlite_autoindex_captions_1 (item_id=?)" in d for d in details), details
+
+
+def _queued_writes(session: Session, item_id: int) -> list[dict[str, list[str]]]:
+    writes = session.scalars(
+        sa.select(MetadataWrite.fields).where(MetadataWrite.item_id == item_id)
+    ).all()
+    return [dict(w) for w in writes]
+
+
+def test_tagging_queues_the_keywords_and_caption_for_the_file(
+    env: Settings, migrated: Engine
+) -> None:
+    _run(FakeTagger())
+
+    with Session(migrated) as session:
+        # The fixture whose file has keywords.
+        item_id = session.scalars(
+            sa.select(Item.id).where(Item.path == "metadata/keywords.jpg")
+        ).one()
+        imported = set(
+            session.scalars(
+                sa.select(Tag.tag).where(Tag.item_id == item_id, Tag.source == TagSource.IMPORTED)
+            )
+        )
+        people = people_in(session, item_id)
+        caption = session.get_one(Caption, (item_id, "fake")).text
+        written = [w for w in _queued_writes(session, item_id) if "caption" in w]
+    assert imported == {"beach", "sunset", "café"}
+    [fields] = written
+    assert fields["caption"] == [caption]
+    keywords = fields["tags"]
+    # Flat: the file's keywords, the people and the model's, each once.
+    assert len(keywords) == len(set(keywords))
+    assert imported | set(people) | {"fake"} <= set(keywords)
+
+
+def test_with_captions_off_only_the_keywords_are_queued(
+    env: Settings, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CAPTION_WRITES", "off")
+    _run(FakeTagger())
+
+    with Session(migrated) as session:
+        writes = [w for item_id in _active(session) for w in _queued_writes(session, item_id)]
+    assert any("fake" in w.get("tags", []) for w in writes)
+    assert not any("caption" in w for w in writes)

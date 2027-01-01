@@ -180,7 +180,7 @@ The lowest-priority pipeline stage. For each item, send an image (or representat
 
 If faces in the image are already labeled, names are included in the prompt context so the caption can use them.
 
-Tags are written **flat, mixed with existing keywords** (§6.10), and accumulate across runs. SQLite records every tag the app has written (item, tag, source, model, timestamp) so that AI-added tags can be listed or removed later, even though the file doesn't distinguish them.
+Tags are written **flat, mixed with existing keywords** (§6.10), and accumulate across runs. Each tagging queues one write of the item's whole keyword list (the file's keywords, people's names and the model's tags) and its caption. The caption replaces a description already in the file by default, the old one kept in the write log: `CAPTION_WRITES` (§9) can instead write only where there's none, a camera placeholder or one the app wrote (`empty`), or keep captions in the database (`off`). SQLite records every tag the app has written (item, tag, source, model, timestamp) so that AI-added tags can be listed or removed later, even though the file doesn't distinguish them.
 
 **Throughput reality check.** Gemma 3 4B tags about 1 item a minute on the NUC's CPU, so a first pass over 33,000 items takes about five weeks of the worker's hours. An 8 GB GPU does about 19 a minute. This is why search must not depend on tagging, why quiet hours are optional (§6.11), and why the progress UI (§7) must give an honest ETA.
 
@@ -235,6 +235,7 @@ All file metadata writes go through a **write queue** in SQLite, applied by the 
 - `EXIF_WRITES_ENABLED=false` dry-run mode: writes are queued and logged but not applied, and the trash isn't purged — for early testing against the real library.
 - A **write log** records before/after values for every field changed, enabling audit and revert.
 - Writes to the same file are coalesced.
+- A caption's effect on a description already in the file is `CAPTION_WRITES`' choice, made when the write is applied (§6.6).
 
 **Field mapping:**
 
@@ -448,6 +449,7 @@ Environment variables, documented in `.env.example`:
 | `THUMBNAIL_SIZE` | `400` | Long-edge thumbnail size |
 | `TRASH_RETENTION_DAYS` | `30` | Days before trashed files are purged |
 | `EXIF_WRITES_ENABLED` | `false` | Apply queued metadata writes and purge the trash (off = dry run: both are logged, not done) |
+| `CAPTION_WRITES` | `overwrite` | What the model's caption does to a description already in a file: `overwrite`, `empty` (only where there's none, a camera placeholder, or one this app wrote) or `off` (captions stay in the database) (§6.10) |
 | `AUTH_MODE` | `none` | `none` or `forward_auth` (§10) |
 | `AUTH_USER_HEADER` | `X-Forwarded-Email` | Identity header when `AUTH_MODE=forward_auth` |
 | `NOTIFY_WEBHOOK_URL` | *(unset)* | Optional milestone/error notifications |

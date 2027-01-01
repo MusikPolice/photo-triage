@@ -86,7 +86,7 @@ The stages. Each module's docstring has the details:
 | `clip` | The CLIP embedding (a video's frames' mean) | `pipeline/embed.py`, `ml/clip.py` |
 | `quality` | Blur, exposure, resolution, junk and aesthetic signals; flagging is worked out when read | `pipeline/quality.py`, `pipeline/junk.py`, `flagging.py`, `tuning.py` |
 | `faces` | Detect and embed faces, keeping imported and named ones | `pipeline/faces.py`, `ml/faces.py` |
-| `llm_tag` | A caption and tags from `OLLAMA_MODEL`, with the people named in the item; waits while Ollama isn't answering | `pipeline/tagging.py`, `ml/tagger.py`, `worker/waits.py` |
+| `llm_tag` | A caption and tags from `OLLAMA_MODEL`, with the people named in the item, then queues writing the keywords and caption (`CAPTION_WRITES`); waits while Ollama isn't answering | `pipeline/tagging.py`, `ml/tagger.py`, `worker/waits.py` |
 | `recognize` (batch) | Give unlabelled faces the person they match, or a candidate for confirmation | `pipeline/recognize.py`, `worker/recognize_schedule.py` |
 | `face_clusters` (batch) | Group the faces still to name into cards | `pipeline/face_clusters.py`, `worker/cluster_schedule.py` |
 | `layout`, `atlases` (batch) | The map's UMAP fit and its thumbnail sheets | `pipeline/layout.py`, `pipeline/atlases.py`, `worker/layout_schedule.py` |

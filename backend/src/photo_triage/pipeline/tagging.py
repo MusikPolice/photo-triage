@@ -9,7 +9,10 @@ ignored, and not marked "not a face". So the caption can use their names.
 The caption is stored in `captions`, one per item and model: a second run by the
 same model replaces it. The tags go in `tags` with source `llm` and the model, and
 accumulate: a later run adds the tags it finds that aren't there and keeps the
-rest. Writing them to the file is the write-back stage's work.
+rest. Then the item's whole keyword list (its tags from every source and its
+people's names) and the caption are queued as one metadata write
+(`photo_triage.pipeline.writeback`), which applies `CAPTION_WRITES` to a description
+the file already has. With `CAPTION_WRITES=off`, only the keywords are written.
 
 A run that stores the same caption and adds no tag reports the output unchanged.
 `TaggerUnavailableError` (Ollama not answering) is raised as the worker's
@@ -36,6 +39,7 @@ from photo_triage.db.models import (
     Face,
     Item,
     ItemFrame,
+    ItemStatus,
     Job,
     MediaType,
     Person,
@@ -43,9 +47,12 @@ from photo_triage.db.models import (
     TagSource,
 )
 from photo_triage.ml.tagger import Tagger, TaggerError, TaggerUnavailableError, Tagging
+from photo_triage.pipeline import writeback
 from photo_triage.pipeline.faces import FacesError, open_upright
 from photo_triage.pipeline.frames import frame_path
+from photo_triage.pipeline.people_writes import keywords
 from photo_triage.worker.clock import Timer
+from photo_triage.worker.queue import JobQueue
 from photo_triage.worker.waits import StageUnavailableError
 
 logger = logging.getLogger(__name__)
@@ -113,9 +120,13 @@ def tag(
     now: dt.datetime,
     log: TaggingLog,
     timer: Timer,
+    queue: JobQueue,
+    *,
+    write_caption: bool = True,
 ) -> bool:
-    """Caption and tag `job`'s item with `tagger`, and store the result. Returns
-    whether the caption or tags changed."""
+    """Caption and tag `job`'s item with `tagger`, store the result, and queue writing
+    it to the file (the caption only with `write_caption`). Returns whether the
+    caption or tags changed."""
     assert job.item_id is not None
     item_id = job.item_id
     with sessions() as session:
@@ -145,9 +156,17 @@ def tag(
     log.tagged(seconds, tagging, timer())
 
     with sessions.begin() as session:
-        if session.get(Item, item_id) is None:
+        item = session.get(Item, item_id)
+        if item is None:
             return False
         changed, added = _store(session, item_id, tagger.model, tagging, now)
+        if item.status == ItemStatus.ACTIVE:
+            fields: dict[writeback.Field, list[object]] = {
+                writeback.Field.TAGS: list(keywords(session, item_id, people_in(session, item_id)))
+            }
+            if write_caption:
+                fields[writeback.Field.CAPTION] = [tagging.description]
+            writeback.queue_write(session, queue, item_id, fields, actor=None, now=now)
     timings = f" ({tagging.timings.describe()})" if tagging.timings else ""
     logger.info(
         "Tagged item %d with %s in %.1f s%s: %d tag(s), %d new",

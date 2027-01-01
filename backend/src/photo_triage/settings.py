@@ -251,6 +251,12 @@ class Settings(BaseSettings):
     exif_writes_enabled: bool = False
     """Apply queued metadata writes to the files. Off, they're logged as a dry run
     and the files are left alone (plan §6.10)."""
+    caption_writes: Literal["overwrite", "empty", "off"] = "overwrite"
+    """What the model's caption does to a description already in a file (plan §6.6,
+    §6.10): `overwrite` replaces it, the old one kept in the write log; `empty`
+    writes only where there's none, a camera's placeholder, or one this app wrote;
+    `off` keeps captions in the database. The household agreed to `overwrite`
+    (#269): nobody had written captions on purpose."""
 
     # Development only (dev-reference §2), so not in plan §9 or `.env.example`.
 
