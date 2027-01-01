@@ -19,7 +19,10 @@ from photo_triage.api.app import create_app
 from photo_triage.api.deps import current_actor
 from photo_triage.api.feed import Feed
 from photo_triage.db.models import (
+    DuplicateGroup,
+    GroupStatus,
     Item,
+    ItemStatus,
     Job,
     JobStats,
     JobStatus,
@@ -332,6 +335,7 @@ async def test_the_openapi_schema_describes_the_responses(client: AsyncClient) -
         "layout_version",
         "atlas_version",
         "library_eta",
+        "coverage",
     }
     assert set(components["WorkerActivity"]["properties"]) == {
         "status",
@@ -806,3 +810,49 @@ async def test_the_library_estimate_covers_every_stage_s_queued_work(
         "eta_windows": None,
         "eta_is_minimum": True,
     }
+
+
+async def test_coverage_says_what_can_be_done_yet(client: AsyncClient, migrated: Engine) -> None:
+    with Session(migrated) as session, session.begin():
+        for n in range(4):
+            session.add(
+                Item(
+                    content_hash=f"{n:064x}",
+                    path=f"p/{n}.jpg",
+                    media_type=MediaType.PHOTO,
+                    file_size_bytes=1,
+                    file_mtime_ns=0,
+                    first_seen_at=START,
+                    last_seen_at=START,
+                    status=ItemStatus.TRASHED if n == 3 else ItemStatus.ACTIVE,
+                )
+            )
+        for n, status in enumerate(
+            [GroupStatus.RESOLVED, GroupStatus.PENDING, GroupStatus.SKIPPED]
+        ):
+            session.add(DuplicateGroup(id=n + 1, status=status, created_at=START))
+    _add_jobs(migrated, Stage.CLIP, done=3)
+    _add_jobs(migrated, Stage.FACES, done=2, pending=1)
+    _add_jobs(migrated, Stage.LLM_TAG, done=4)  # one is the trashed item's: capped
+
+    body = (await client.get("/api/activity")).json()
+
+    assert body["coverage"] == {
+        "active_items": 3,
+        "embedded": 3,
+        "faces": 2,
+        "tagged": 3,
+        "duplicate_groups": 3,
+        "duplicate_groups_reviewed": 1,
+    }
+
+
+def test_the_coverage_counts_read_indexes(migrated: Engine) -> None:
+    queries = [
+        "SELECT count(*) FROM items WHERE status = 'active'",
+        "SELECT count(*) FROM duplicate_groups WHERE status = 'resolved'",
+    ]
+    with migrated.connect() as conn:
+        for sql in queries:
+            details = [row[3] for row in conn.exec_driver_sql(f"EXPLAIN QUERY PLAN {sql}")]
+            assert any("COVERING INDEX" in d for d in details), details

@@ -1,6 +1,6 @@
 /** Words and numbers for the status indicator and the Activity page (plan §7). */
 
-import type { Stage, StageActivity, WorkerActivity } from "./api";
+import type { Activity, Stage, StageActivity, WorkerActivity } from "./api";
 import type { Connection } from "./activity.svelte";
 
 /** Where the formatting comes from. Tests fix both; the app uses the browser's. */
@@ -148,8 +148,14 @@ export function formatSpan(ms: number, { locale }: Locale = {}): string {
   if (minutes < 90) return `${String(Math.round(minutes))} min`;
   const hours = minutes / 60;
   if (hours < 36) return `${String(Math.round(hours))} h`;
-  const days = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(hours / 24);
-  return `${days} days`;
+  const days = hours / 24;
+  if (days <= 14) {
+    return `${new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(days)} days`;
+  }
+  // Long spans are estimates: weeks, then months, rounded, not "48.5 days".
+  if (days <= 61) return `${String(Math.round(days / 7))} weeks`;
+  const months = Math.round(days / 30.44);
+  return `${String(months)} ${months === 1 ? "month" : "months"}`;
 }
 
 /** When a stage will be done, after the work queued ahead of it: "~3 h left"
@@ -295,4 +301,35 @@ export function groupStages(stages: StageActivity[]): StageGroups {
     working: working.toSorted((a, b) => workRank(a) - workRank(b)),
     idle: stages.filter((s) => !working.includes(s)),
   };
+}
+
+type Coverage = NonNullable<Activity["coverage"]>;
+
+/** A share of the library, for people: "100%", "64%", "<1%", or "not started". */
+function share(done: number, total: number): string {
+  if (done === 0) return "not started";
+  if (done >= total) return "100%";
+  const percent = Math.floor((done / total) * 100);
+  return percent < 1 ? "<1%" : `${String(percent)}%`;
+}
+
+/** What can be done yet (plan §7): "Map & search: 100% · Faces detected: 64% ·
+ * Tagged: 8% · Duplicates reviewed: 12 of 140 groups". Null before anything is in
+ * the library. A share rounds down, so 100% means all of it. */
+export function coverageLine(
+  coverage: Coverage | null | undefined,
+  locale: Locale = {},
+): string | null {
+  if (coverage == null || coverage.active_items === 0) return null;
+  const total = coverage.active_items;
+  const groups =
+    coverage.duplicate_groups === 0
+      ? "none found yet"
+      : `${formatCount(coverage.duplicate_groups_reviewed, locale)} of ${formatCount(coverage.duplicate_groups, locale)} groups`;
+  return [
+    `Map & search: ${share(coverage.embedded, total)}`,
+    `Faces detected: ${share(coverage.faces, total)}`,
+    `Tagged: ${share(coverage.tagged, total)}`,
+    `Duplicates reviewed: ${groups}`,
+  ].join(" · ");
 }

@@ -136,6 +136,12 @@ class Item(Base):
     """
 
     __tablename__ = "items"
+    __table_args__ = (
+        # The active items' ids, for counting them (the Activity page's coverage). A
+        # partial index on id rather than one on status: a lookup of one item by id
+        # stays direct, where a status index had SQLite read every active item.
+        sa.Index("ix_items_active", "id", sqlite_where=sa.text("status = 'active'")),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     content_hash: Mapped[str | None] = mapped_column(sa.String(64), index=True)

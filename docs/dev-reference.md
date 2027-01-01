@@ -110,7 +110,7 @@ Where each feature's code lives:
 | People, cards, person view | `/people` | `api/faces.py` | `pipeline/background_faces.py`, `pipeline/face_crops.py`, `frontend/src/lib/people.ts` |
 | Confirmation queue | `/people/confirm` | `api/confirm.py` | leases a face for 10 minutes |
 | People written to files | | | `pipeline/people_writes.py` |
-| Activity, ETAs | `/activity` | `api/activity.py`, `api/events.py` | `work_ahead`, `library_eta` |
+| Activity, ETAs, coverage | `/activity` | `api/activity.py`, `api/events.py` | `work_ahead`, `library_eta`, `read_coverage` |
 
 Its subcommands:
 
