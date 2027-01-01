@@ -21,6 +21,7 @@ from photo_triage.api import (
     faces,
     health,
     items,
+    machines,
     map_points,
     metadata_writes,
     model_tags,
@@ -103,6 +104,7 @@ def create_app(
     app.include_router(atlases.router, prefix="/api")
     app.include_router(trash.router, prefix="/api")
     app.include_router(tags.router, prefix="/api")
+    app.include_router(machines.router, prefix="/api")
     app.include_router(model_tags.router, prefix="/api")
     app.include_router(metadata_writes.router, prefix="/api")
     app.include_router(duplicates.router, prefix="/api")

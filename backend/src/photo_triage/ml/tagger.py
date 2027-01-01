@@ -275,6 +275,35 @@ def encode(picture: Picture) -> bytes:
     return out.getvalue()
 
 
+def generate_request(model: str, picture: Picture, people: Sequence[str] = ()) -> dict[str, Any]:
+    """The body of Ollama's `/api/generate` request for `picture`: the same for the
+    NUC's own Ollama and for another machine's, which gets it from the NUC (#277)."""
+    return {
+        "model": model,
+        "prompt": prompt(people),
+        "images": [base64.b64encode(encode(picture)).decode("ascii")],
+        "format": REPLY_SCHEMA,
+        "stream": False,
+        # The same photo should get the same caption each time.
+        "options": {"temperature": 0, "num_predict": MAX_REPLY_TOKENS},
+        # A thinking model (Qwen3-VL) otherwise spends every token reasoning and
+        # answers nothing (#267).
+        "think": False,
+        "keep_alive": KEEP_ALIVE,
+    }
+
+
+def tagging_from_answer(answer: dict[str, Any], people: Sequence[str] = ()) -> Tagging:
+    """The caption and tags in Ollama's `/api/generate` answer, with its timings.
+    Raises `TaggerReplyError` if it has none usable."""
+    response = answer.get("response")
+    if not isinstance(response, str):
+        raise TaggerReplyError(f"Ollama's answer has no response: {str(answer)[:200]}")
+    return replace(
+        without_names(parse_reply(response), people), timings=Timings.from_answer(answer)
+    )
+
+
 class OllamaTagger:
     """`model` on the Ollama server at `url`, e.g. `http://ollama:11434`. Before its
     first caption it checks the server has the model, and pulls it if not."""
@@ -295,27 +324,10 @@ class OllamaTagger:
         self.ensure_model()
         answer = self._call(
             "/api/generate",
-            {
-                "model": self._model,
-                "prompt": prompt(people),
-                "images": [base64.b64encode(encode(picture)).decode("ascii")],
-                "format": REPLY_SCHEMA,
-                "stream": False,
-                # The same photo should get the same caption each time.
-                "options": {"temperature": 0, "num_predict": MAX_REPLY_TOKENS},
-                # A thinking model (Qwen3-VL) otherwise spends every token reasoning
-                # and answers nothing (#267).
-                "think": False,
-                "keep_alive": KEEP_ALIVE,
-            },
+            generate_request(self._model, picture, people),
             self._generate_timeout_s,
         )
-        response = answer.get("response")
-        if not isinstance(response, str):
-            raise TaggerReplyError(f"Ollama's answer has no response: {str(answer)[:200]}")
-        return replace(
-            without_names(parse_reply(response), people), timings=Timings.from_answer(answer)
-        )
+        return tagging_from_answer(answer, people)
 
     def has_model(self) -> bool:
         """Whether the server has the model. Raises `TaggerUnavailableError`."""

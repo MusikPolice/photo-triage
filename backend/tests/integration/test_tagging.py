@@ -164,7 +164,7 @@ def test_each_photo_logs_its_timings(env: Settings, migrated: Engine) -> None:
     tagged = [m for m in messages if m.startswith("Tagged item")]
     with Session(migrated) as session:
         assert len(tagged) == len(_active(session))
-    assert "with fake in" in tagged[0]
+    assert "with fake on nuc in" in tagged[0]
     assert "(total 2.0 s, load 0.1 s, prompt 300 tokens in 1.5 s, reply 40 in 0.4 s)" in tagged[0]
     summary = [m for m in messages if m.startswith("Tagging summary")]
     assert len(summary) == 1
