@@ -46,6 +46,7 @@ from photo_triage.db.models import (
     Tag,
     TagSource,
 )
+from photo_triage.ml.faces import Picture
 from photo_triage.ml.tagger import Tagger, TaggerError, TaggerUnavailableError, Tagging
 from photo_triage.pipeline import writeback
 from photo_triage.pipeline.faces import FacesError, open_upright
@@ -133,15 +134,12 @@ def tag(
         item = session.get(Item, item_id)
         if item is None:
             return False  # deleted since the job was queued
-        source = _source(session, item, photo_dir, derived_dir)
+        source = source_of(session, item, photo_dir, derived_dir)
         people = people_in(session, item_id)
     if not source.is_file():
         logger.info("Item %d's picture is gone before it's tagged", item_id)
         return False
-    try:
-        picture = open_upright(source).picture
-    except FacesError as e:
-        raise TaggingError(str(e)) from e
+    picture = read_picture(source)
 
     started_s = timer()
     try:
@@ -156,28 +154,67 @@ def tag(
     log.tagged(seconds, tagging, timer())
 
     with sessions.begin() as session:
-        item = session.get(Item, item_id)
-        if item is None:
+        if session.get(Item, item_id) is None:
             return False
-        changed, added = _store(session, item_id, tagger.model, tagging, now)
-        if item.status == ItemStatus.ACTIVE:
-            fields: dict[writeback.Field, list[object]] = {
-                writeback.Field.TAGS: list(keywords(session, item_id, people_in(session, item_id)))
-            }
-            if write_caption:
-                fields[writeback.Field.CAPTION] = [tagging.description]
-            writeback.queue_write(session, queue, item_id, fields, actor=None, now=now)
+        changed, added = store(
+            session, queue, item_id, tagger.model, tagging, now, write_caption=write_caption
+        )
+    log_tagged(item_id, tagger.model, LOCAL_MACHINE, seconds, tagging, added)
+    return changed
+
+
+LOCAL_MACHINE = "nuc"
+"""How the log names the worker's own Ollama, beside other machines' names (#277)."""
+
+
+def store(
+    session: Session,
+    queue: JobQueue,
+    item_id: int,
+    model: str,
+    tagging: Tagging,
+    now: dt.datetime,
+    *,
+    write_caption: bool = True,
+) -> tuple[bool, int]:
+    """Store a tagging of the item and queue writing it to its file (the caption only
+    with `write_caption`), as the stage does, whichever machine tagged it. Returns
+    whether the caption or tags changed, and how many tags were added."""
+    changed, added = _store(session, item_id, model, tagging, now)
+    item = session.get(Item, item_id)
+    if item is not None and item.status == ItemStatus.ACTIVE:
+        fields: dict[writeback.Field, list[object]] = {
+            writeback.Field.TAGS: list(keywords(session, item_id, people_in(session, item_id)))
+        }
+        if write_caption:
+            fields[writeback.Field.CAPTION] = [tagging.description]
+        writeback.queue_write(session, queue, item_id, fields, actor=None, now=now)
+    return changed, added
+
+
+def log_tagged(
+    item_id: int, model: str, machine: str, seconds: float, tagging: Tagging, added: int
+) -> None:
+    """The INFO line for a photo tagged: the model, the machine, and its timings."""
     timings = f" ({tagging.timings.describe()})" if tagging.timings else ""
     logger.info(
-        "Tagged item %d with %s in %.1f s%s: %d tag(s), %d new",
+        "Tagged item %d with %s on %s in %.1f s%s: %d tag(s), %d new",
         item_id,
-        tagger.model,
+        model,
+        machine,
         seconds,
         timings,
         len(tagging.tags),
         added,
     )
-    return changed
+
+
+def read_picture(path: Path) -> Picture:
+    """The picture to tag, upright. Raises `TaggingError` if it can't be read."""
+    try:
+        return open_upright(path).picture
+    except FacesError as e:
+        raise TaggingError(str(e)) from e
 
 
 def people_in(session: Session, item_id: int) -> list[str]:
@@ -198,7 +235,7 @@ def people_in(session: Session, item_id: int) -> list[str]:
     return [name for name in names if name]
 
 
-def _source(session: Session, item: Item, photo_dir: Path, derived_dir: Path) -> Path:
+def source_of(session: Session, item: Item, photo_dir: Path, derived_dir: Path) -> Path:
     """The picture to tag: the photo, or a video's middle sampled frame."""
     if item.media_type != MediaType.VIDEO:
         return photo_dir / item.path

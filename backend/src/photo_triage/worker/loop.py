@@ -185,6 +185,8 @@ class Worker:
         self._queue_purge()
         with self._sessions.begin() as session:
             now = self._clock()
+            # Jobs another machine held and let lapse come back first (#277).
+            self._queue.release_expired(session)
             state = read_state(session, self._quiet_hours, self._zone, now)
             job = None
             if state.status == WorkerStatus.RUNNING:

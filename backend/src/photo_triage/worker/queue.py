@@ -203,10 +203,18 @@ class JobQueue:
         assert existing is not None
         return existing
 
-    def claim(self, session: Session, stages: Collection[str] | None = None) -> Job | None:
+    def claim(
+        self,
+        session: Session,
+        stages: Collection[str] | None = None,
+        *,
+        machine_id: int | None = None,
+        lease: dt.timedelta | None = None,
+    ) -> Job | None:
         """Mark the next runnable job as running and return it, or None if there's
         nothing to do. Highest priority first, then oldest first. With `stages`, only
-        jobs for those stages are considered.
+        jobs for those stages are considered. With `machine_id` and `lease`, another
+        machine holds it (#277) until the lease runs out (`release_expired`).
 
         Commit before running the job, and again after `complete` or `fail`. Until
         then this transaction holds SQLite's only write lock, and every other writer
@@ -220,7 +228,14 @@ class JobQueue:
         return session.scalars(
             sa.update(Job)
             .where(Job.id == next_job)
-            .values(status=JobStatus.RUNNING, started_at=now, finished_at=None, retry_at=None)
+            .values(
+                status=JobStatus.RUNNING,
+                started_at=now,
+                finished_at=None,
+                retry_at=None,
+                machine_id=machine_id,
+                lease_expires_at=None if lease is None else now + lease,
+            )
             .returning(Job),
             execution_options={"synchronize_session": False},
         ).one_or_none()
@@ -237,6 +252,23 @@ class JobQueue:
             .where(sa.text(JOB_IS_OPEN), sa.or_(Job.retry_at.is_(None), Job.retry_at <= now))
             .order_by(Job.priority, Job.enqueued_at, Job.id)
         )
+
+    def release_expired(self, session: Session) -> int:
+        """Put every job whose lease has run out back in its place in the queue, with
+        no attempt counted: the machine that held it went away. Returns how many."""
+        now = self._clock()
+        result = session.execute(
+            sa.update(Job)
+            .where(
+                Job.lease_expires_at <= now,
+                Job.status == JobStatus.RUNNING,
+            )
+            .values(
+                status=JobStatus.PENDING, started_at=None, machine_id=None, lease_expires_at=None
+            ),
+            execution_options={"synchronize_session": False},
+        )
+        return int(getattr(result, "rowcount", 0) or 0)
 
     def release(self, session: Session, job_id: int) -> None:
         """Put a running job back in its place in the queue, as if it hadn't been
@@ -265,7 +297,10 @@ class JobQueue:
         a parked job records as the version it failed at.
         """
         jobs = session.scalars(
-            sa.select(Job).where(Job.status == JobStatus.RUNNING).order_by(Job.id),
+            # Not the jobs another machine holds: their lease says when they come back.
+            sa.select(Job)
+            .where(Job.status == JobStatus.RUNNING, Job.lease_expires_at.is_(None))
+            .order_by(Job.id),
             execution_options={"populate_existing": True},  # claim() bypasses the session
         ).all()
         now = self._clock()
@@ -311,6 +346,7 @@ class JobQueue:
         now = self._clock()
         job.status = JobStatus.DONE
         job.finished_at = now
+        job.lease_expires_at = None
         job.stage_version = version
         job.output_changed_at = now
         self._record_stats(session, job.stage, now, processed=1, errors=0, duration_s=duration_s)
@@ -345,6 +381,7 @@ class JobQueue:
         has used up its attempts. A parked job replaces any older one for the same
         stage and item."""
         job = self._get(session, job_id, JobStatus.RUNNING)
+        job.lease_expires_at = None
         now = self._clock()
         job.attempts += 1
         job.last_error = describe_error(exc)

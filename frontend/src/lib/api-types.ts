@@ -21,6 +21,66 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/agents/claim": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Claim
+     * @description Lease the next tagging job to the machine, with the Ollama request to send.
+     */
+    post: operations["claim_api_agents_claim_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/agents/heartbeat": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Heartbeat
+     * @description Record whether the machine is free, and why not.
+     */
+    post: operations["heartbeat_api_agents_heartbeat_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/agents/result": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Result
+     * @description Store Ollama's answer for a job the machine holds.
+     */
+    post: operations["result_api_agents_result_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/duplicates/next": {
     parameters: {
       query?: never;
@@ -497,6 +557,51 @@ export interface paths {
     get: operations["view_api_items__item_id__view_get"];
     put?: never;
     post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/machines": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Machines
+     * @description The machines not revoked, with what each is doing and its pace.
+     */
+    get: operations["list_machines_api_machines_get"];
+    put?: never;
+    /**
+     * Add Machine
+     * @description Add a machine, with a new key for its agent.
+     */
+    post: operations["add_machine_api_machines_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/machines/{machine_id}/revoke": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Revoke Machine
+     * @description Revoke a machine's key: its agent gets 401 from then on. A job it holds goes
+     *     back to the queue when its lease runs out.
+     */
+    post: operations["revoke_machine_api_machines__machine_id__revoke_post"];
     delete?: never;
     options?: never;
     head?: never;
@@ -1252,6 +1357,24 @@ export interface components {
       /** Skipped */
       skipped: components["schemas"]["AssignSkipped"][];
     };
+    /** Claimed */
+    Claimed: {
+      /** Item Id */
+      item_id: number;
+      /** Job Id */
+      job_id: number;
+      /**
+       * Lease Expires At
+       * Format: date-time
+       */
+      lease_expires_at: string;
+      /** Model */
+      model: string;
+      /** Request */
+      request: {
+        [key: string]: unknown;
+      };
+    };
     /** ClusterCard */
     ClusterCard: {
       /** Face Ids */
@@ -1400,6 +1523,17 @@ export interface components {
        */
       status: "ok";
     };
+    /** Heartbeat */
+    Heartbeat: {
+      /** Free */
+      free: boolean;
+      /** Gpu */
+      gpu?: string | null;
+      /** Reason */
+      reason?: string | null;
+      /** Version */
+      version?: string | null;
+    };
     /** ItemDetails */
     ItemDetails: {
       /** Caption */
@@ -1509,6 +1643,44 @@ export interface components {
       path: string;
       status: components["schemas"]["WriteStatus"];
     };
+    /** MachineAdded */
+    MachineAdded: {
+      /** Command */
+      command: string;
+      /** Id */
+      id: number;
+      /** Key */
+      key: string;
+      /** Name */
+      name: string;
+    };
+    /** MachineInfo */
+    MachineInfo: {
+      /** Agent Version */
+      agent_version: string | null;
+      /** Busy Reason */
+      busy_reason: string | null;
+      /** Gpu */
+      gpu: string | null;
+      /** Id */
+      id: number;
+      /** Last Seen At */
+      last_seen_at: string | null;
+      /** Name */
+      name: string;
+      /** Photos Per Min */
+      photos_per_min: number;
+      /**
+       * State
+       * @enum {string}
+       */
+      state: "tagging" | "free" | "busy" | "not seen";
+    };
+    /** Machines */
+    Machines: {
+      /** Machines */
+      machines: components["schemas"]["MachineInfo"][];
+    };
     /** Match */
     Match: {
       /** Id */
@@ -1589,6 +1761,11 @@ export interface components {
       embedded: boolean;
       /** Items */
       items: components["schemas"]["Neighbour"][];
+    };
+    /** NewMachine */
+    NewMachine: {
+      /** Name */
+      name: string;
     };
     /** NextGroup */
     NextGroup: {
@@ -1772,6 +1949,22 @@ export interface components {
       name: string;
       /** Person Id */
       person_id: number;
+    };
+    /** Result */
+    Result: {
+      /** Answer */
+      answer: {
+        [key: string]: unknown;
+      };
+      /** Job Id */
+      job_id: number;
+    };
+    /** ResultStored */
+    ResultStored: {
+      /** Error */
+      error?: string | null;
+      /** Stored */
+      stored: boolean;
     };
     /** SearchResults */
     SearchResults: {
@@ -2072,6 +2265,119 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["Activity"];
+        };
+      };
+    };
+  };
+  claim_api_agents_claim_post: {
+    parameters: {
+      query?: never;
+      header?: {
+        authorization?: string | null;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Claimed"];
+        };
+      };
+      /** @description Nothing to do: paused, or nothing queued */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  heartbeat_api_agents_heartbeat_post: {
+    parameters: {
+      query?: never;
+      header?: {
+        authorization?: string | null;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["Heartbeat"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  result_api_agents_result_post: {
+    parameters: {
+      query?: never;
+      header?: {
+        authorization?: string | null;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["Result"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ResultStored"];
+        };
+      };
+      /** @description The machine doesn't hold that job, or its lease ran out */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -3015,6 +3321,90 @@ export interface operations {
           [name: string]: unknown;
         };
         content?: never;
+      };
+    };
+  };
+  list_machines_api_machines_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Machines"];
+        };
+      };
+    };
+  };
+  add_machine_api_machines_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["NewMachine"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["MachineAdded"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  revoke_machine_api_machines__machine_id__revoke_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        machine_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Machines"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
       };
     };
   };

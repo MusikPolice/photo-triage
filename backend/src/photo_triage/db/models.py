@@ -711,6 +711,10 @@ class Job(Base):
         # Reconcile reads an item's jobs for a stage, and deleting an item finds its
         # jobs. Without it, SQLite reads all of a stage's done jobs for every item.
         sa.Index("ix_jobs_item_stage_status", "item_id", "stage", "status"),
+        # Expiring leases (#277): running jobs held by another machine, by expiry.
+        sa.Index("ix_jobs_lease_expires_at", "lease_expires_at"),
+        # A machine's photos per minute: its finished jobs, by when.
+        sa.Index("ix_jobs_machine_id_finished_at", "machine_id", "finished_at"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -738,6 +742,35 @@ class Job(Base):
     """Done jobs only: when this stage's output for the item last changed. A run that
     leaves it as it was keeps the previous done job's time, so later stages that read
     it aren't run again (`photo_triage.worker.reconcile`)."""
+    machine_id: Mapped[int | None] = mapped_column(
+        sa.ForeignKey("machines.id", ondelete="SET NULL")
+    )
+    """The other machine that claimed it (`photo_triage.api.machines`, #277), kept
+    once it's done, for that machine's pace. None for the worker's own."""
+    lease_expires_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime)
+    """While another machine holds it: when the lease runs out and the job goes back
+    to the queue. None otherwise."""
+
+
+class Machine(Base):
+    """Another machine that takes tagging work from the NUC (plan §6.6, #277), with
+    the key its agent authenticates with, stored only as a hash."""
+
+    __tablename__ = "machines"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(sa.String(100))
+    key_hash: Mapped[str] = mapped_column(sa.String(64), unique=True)
+    """SHA-256 of the key, hex. The key is random, 32 bytes, so no salt is needed."""
+    created_at: Mapped[dt.datetime] = mapped_column(UTCDateTime)
+    actor: Mapped[str] = mapped_column(sa.String(255))
+    revoked_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime)
+    last_seen_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime)
+    free: Mapped[bool | None] = mapped_column()
+    """Whether it last said it's free to tag. None before its first heartbeat."""
+    busy_reason: Mapped[str | None] = mapped_column(sa.Text)
+    gpu: Mapped[str | None] = mapped_column(sa.String(255))
+    agent_version: Mapped[str | None] = mapped_column(sa.String(32))
 
 
 class JobStats(Base):

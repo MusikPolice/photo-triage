@@ -51,6 +51,8 @@ PHASE_1_COLUMNS = {
         "finished_at",
         "stage_version",
         "output_changed_at",
+        "machine_id",
+        "lease_expires_at",
     },
     "job_stats": {"hour_start_at", "stage", "processed", "errors", "busy_seconds"},
     "worker_controls": {"scope", "paused", "actor", "changed_at"},

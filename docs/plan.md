@@ -184,6 +184,8 @@ Tags are written **flat, mixed with existing keywords** (§6.10), and accumulate
 
 **Throughput reality check.** Gemma 3 4B tags about 1 item a minute on the NUC's CPU, so a first pass over 33,000 items takes about five weeks of the worker's hours. An 8 GB GPU does about 19 a minute. This is why search must not depend on tagging, why quiet hours are optional (§6.11), and why the progress UI (§7) must give an honest ETA.
 
+**Other machines.** So a desktop's GPU can help, other machines take tagging work from the NUC. A person adds one on the Activity page, which gives a key, shown once and stored hashed. The machine's agent asks the NUC for a job, and gets it with a lease of a few minutes and the whole Ollama request (prompt, schema, model and picture), built by the same code as the NUC's own tagging. It sends Ollama's answer back, and the NUC stores it as the stage does. A lease that runs out, because a machine went away, puts the job back in the queue without using an attempt. The NUC's own Ollama keeps tagging too, as one of the machines.
+
 ### 6.7 Duplicate Detection
 
 Uses CLIP embeddings only. Pairs with cosine similarity ≥ `DUPLICATE_SIMILARITY_THRESHOLD` (default 0.98, §12) are linked; connected components (union-find) of size ≥ 2 become duplicate groups. Computed blockwise via matrix multiply (100k² similarity in chunks) — seconds to minutes, no LSH needed.
@@ -270,7 +272,7 @@ metadata writes (high priority, small)
 
 - **Priority order:** metadata writes > walk > metadata reads > scan > video frames, thumbnails, layout re-fit and atlases > CLIP > quality > faces > duplicate grouping > LLM tagging. So the map and search become usable first, and tagging trickles in behind. Metadata reads come before the remaining scans, so each item's capture date arrives soon after its scan, and layout and atlases run ahead of CLIP so the map grows during a backfill.
 - **Resource limits:** CPU and memory caps via Compose (`cpus:`, `mem_limit:`). `WORKER_THREADS` sets the worker's ONNX/BLAS threads, and `APP_THREADS` the API's, which default to the container's CPU cap (read from its cgroup), or with no cap to every core but one, left for the media server. More threads than the cap make BLAS far slower, not faster. ONNX Runtime ignores the OpenMP and BLAS thread variables, so every session must be created with `intra_op_num_threads=WORKER_THREADS`.
-- **Quiet hours:** optional `WORKER_QUIET_HOURS` lists the times when the household is using the host, in its local time (`TZ`), e.g. `Mon-Fri 17:00-02:00; Sat-Sun 07:00-02:00`. Each period names the days it starts on, and one whose end is at or before its start ends the next day. The whole worker stays idle during them, and a job already running finishes. Unset means it always runs.
+- **Quiet hours:** optional `WORKER_QUIET_HOURS` lists the times when the household is using the host, in its local time (`TZ`), e.g. `Mon-Fri 17:00-02:00; Sat-Sun 07:00-02:00`. Each period names the days it starts on, and one whose end is at or before its start ends the next day. The whole worker stays idle during them, and a job already running finishes. Unset means it always runs. Other machines (§6.6) still get tagging work during quiet hours: quiet hours keep the NUC's own work down, and feeding another machine costs it little. Pausing the worker, or the tagging stage, stops them too.
 - **Pause / resume** from the UI or the command line, globally or per stage. A pause is stored in `worker_controls`, so it survives a restart, and a job already running finishes.
 - **Resumable:** job state is durable; the worker picks up where it left off after restart. Failed jobs retry with backoff, then park in an error list. A run cut short by the worker dying counts as a failed attempt, so a job that keeps killing the worker (e.g. running it out of memory) ends up parked rather than retried forever. A job that can't run because something it needs isn't answering (Ollama, for tagging) isn't a failure: it goes back in the queue, and its stage waits a while, from a minute up to 15, while the other stages run. The Activity page says why.
 - **Reconciled from outputs:** each stage queues the next when it finishes, so new items flow straight through. Behind that, the worker reconciles every per-item stage with what it has produced, at startup, after each walk and on `just worker reconcile`. Each per-item stage has a version and a fingerprint of the settings its output depends on (e.g. `CLIP_MODEL`), and a done job records the version it ran at and when its output last changed. A stage is due for an active item when every stage it reads from is done, and it has no done job at its current version newer than their output, and no parked job at that version. So a new stage, or a fix that bumps a version, re-runs on the existing library with no user action, then the stages after it, and a job lost in a crash is queued again. A run that reproduces its output keeps the old time, so a moved file, or one whose metadata alone changed, doesn't re-run the stages that read it; every scan queues a metadata read, though. A stage that runs for only some kinds of item (`frames`, for videos) is due only for those. Metadata writes and batch jobs aren't reconciled.
@@ -298,6 +300,8 @@ Above the rows, one estimate of when the worker will be through **all the work q
 **History.** A daily chart of items processed per stage (so you can see whether overnight runs happened and how fast they went), stored in a small `job_stats` table. It holds one row per stage per UTC hour, and the browser groups the hours into the viewer's local days, so an overnight run isn't split at UTC midnight and the server needs no timezone setting.
 
 **Errors.** A browsable list of failed items with the error, retry button, and "ignore" option (e.g. corrupt files).
+
+**Machines.** The Activity page lists the other machines that tag (§6.6), each with what it's doing (tagging, free, busy and why, or not seen lately) and its photos per minute, and adds or revokes one.
 
 **Live updates.** The frontend receives progress via Server-Sent Events (`/api/events`); no polling storm from multiple open tabs.
 
@@ -378,6 +382,10 @@ face_leases                        -- a face in the queue a reviewer is looking 
 
 tags
   item_id, tag, source (llm | user | imported), model, created_at, actor
+machines                           -- other machines that tag (§6.6): key stored hashed;
+  id, name, key_hash, created_at,   --   last heartbeat's state for the Activity page
+  actor, revoked_at, last_seen_at,
+  free, busy_reason, gpu, agent_version
 tag_removals                       -- a model tag someone removed: the llm rows it took,
   id, tag, rows (json), actor,      --   for Undo (§6.6)
   removed_at, undone_at
@@ -391,8 +399,9 @@ jobs                               -- error: retries after retry_at; parked: gav
   attempts, last_error, enqueued_at, retry_at, started_at, finished_at,
   stage_version, output_changed_at, -- per-item stages: the version it ran at; when its
                                     -- output last changed (§6.11, reconciling)
-  actor                             -- who queued it by hand ("Scan now"); null when the
+  actor,                            -- who queued it by hand ("Scan now"); null when the
                                     -- schedule or the pipeline did
+  machine_id, lease_expires_at      -- another machine holding it, until its lease runs out
 
 job_stats                          -- one row per stage per UTC hour; history, throughput, ETA
   hour_start_at, stage, processed, errors, busy_seconds
@@ -464,6 +473,8 @@ Environment variables, documented in `.env.example`:
 ## 10. Users & Future SSO
 
 **v1:** no authentication; LAN-only; all users share the same state. Review queues lease items briefly so two people reviewing at once don't see the same item.
+
+**Machines' keys.** Other machines' agents (§6.6) authenticate with their own key (`Authorization: Bearer`), never with a person's identity, so `AUTH_MODE` doesn't apply to `/api/agents/`: behind a proxy, let that path past its sign-in.
 
 **Hooks for later SSO** (e.g. Google SSO via oauth2-proxy, Authelia, or Traefik/Caddy forward-auth — the pattern used across a home lab):
 

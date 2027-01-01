@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Machines from "./Machines.svelte";
   import StageButtons from "./StageButtons.svelte";
   import type { ActivityFeed } from "./lib/activity.svelte";
   import { thumbnailUrl, type Stage, type StageActivity } from "./lib/api";
@@ -201,6 +202,8 @@
       {/each}
     </ul>
   {/if}
+
+  <Machines />
 {/if}
 
 <style>

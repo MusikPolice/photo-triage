@@ -105,6 +105,7 @@ Where each feature's code lives:
 | Tags and write log | lightbox, `/writes` | `api/tags.py`, `api/metadata_writes.py` | `pipeline/writeback.py` |
 | Trash | `/trash` | `api/trash.py` | `files/trash.py` |
 | Tags from the model | `/tags` | `api/model_tags.py` | `tag_removals` keeps each removal's rows for Undo |
+| Other machines that tag | `/activity` (Machines) | `api/machines.py` | leases on `jobs` (`JobQueue.claim(machine_id=…)`, `release_expired`), `pipeline/tagging.py` stores their results |
 | Duplicate review | `/duplicates` | `api/duplicates.py` | leases a group for 10 minutes |
 | Quality review and Tune | `/quality` | `api/quality.py` | `flagging.py`, `tuning.py` |
 | People, cards, person view | `/people` | `api/faces.py` | `pipeline/background_faces.py`, `pipeline/face_crops.py`, `frontend/src/lib/people.ts` |
