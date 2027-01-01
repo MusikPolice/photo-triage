@@ -357,6 +357,9 @@ def apply(
             logger.info(
                 "Item %d keeps its description (CAPTION_WRITES=%s)", job.item_id, caption_writes
             )
+            # Not written, so not in the log either: it would read as if it had been.
+            _drop_caption(sessions, [i for i, fields in asked if Field.CAPTION in fields])
+            asked = [(i, {k: v for k, v in f.items() if k != Field.CAPTION}) for i, f in asked]
     else:
         captions_allowed = False
     # Each write's before is the value the writes ahead of it leave, so the log reads
@@ -407,6 +410,15 @@ def apply(
             item.file_mtime_ns = stat.st_mtime_ns
         _mark(session, logs, WriteStatus.APPLIED, now)
     logger.info("Wrote item %d's %s", job.item_id, ", ".join(changed) or "metadata (no change)")
+
+
+def _drop_caption(sessions: sessionmaker[Session], write_ids: Sequence[int]) -> None:
+    """Take the caption out of these writes, which `CAPTION_WRITES` doesn't let make."""
+    with sessions.begin() as session:
+        for write_id in write_ids:
+            write = session.get(MetadataWrite, write_id)
+            if write is not None:
+                write.fields = {k: v for k, v in write.fields.items() if k != Field.CAPTION}
 
 
 def _pending(session: Session, item_id: int) -> list[MetadataWrite]:

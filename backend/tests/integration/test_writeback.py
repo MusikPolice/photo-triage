@@ -410,6 +410,9 @@ def test_empty_writes_only_over_nothing_or_a_placeholder(
     kept = [existing.strip()] if existing else []
     assert fields[Field.CAPTION] == ([CAPTION] if written else kept)
     assert fields[Field.TAGS] == ["dog"]  # the rest of the write is made either way
+    # A caption not written isn't in the log, where it would read as written.
+    [entry] = writes.log(item_id)
+    assert ("caption" in entry.fields) == written
 
 
 def test_empty_replaces_a_caption_this_app_wrote(
@@ -438,3 +441,4 @@ def test_off_writes_no_caption(writes: Writes, exiftool: ExifTool, settings: Set
     assert fields[Field.TAGS] == ["dog"]
     [entry] = writes.log(item_id)
     assert "caption" not in (entry.after or {})
+    assert "caption" not in entry.fields
