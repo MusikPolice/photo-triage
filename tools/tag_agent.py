@@ -40,6 +40,7 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -427,6 +428,14 @@ def save_config(path: Path, config: dict[str, Any]) -> None:
     path.write_text(json.dumps(config, indent=2), encoding="utf-8")
 
 
+def url_problem(url: str) -> str | None:
+    """Why `url` can't be the NUC's address, or None if it can."""
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.netloc or "\\" in url:
+        return f"{url} isn't a web address: it should look like http://nuc:8000"
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="tag_agent.py", description=(__doc__ or "").split("\n\n")[0]
@@ -441,6 +450,9 @@ def main(argv: list[str] | None = None) -> int:
 
     config = load_config(args.config)
     if args.server:
+        if problem := url_problem(args.server):
+            print(problem, file=sys.stderr)
+            return 2
         config["server"] = args.server
     if args.key:
         config["key"] = args.key

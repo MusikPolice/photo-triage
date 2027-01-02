@@ -196,3 +196,18 @@ def test_pause_and_resume_are_saved(tmp_path: Path) -> None:
     assert json.loads(config.read_text())["paused"] is True
     assert agent.main(["resume", "--config", str(config)]) == 0
     assert json.loads(config.read_text())["paused"] is False
+
+
+@pytest.mark.parametrize(
+    "server", ["http:\\\\127.0.0.1:8000", "127.0.0.1:8000", "nuc", "ftp://nuc:8000"]
+)
+def test_a_mistyped_server_is_refused_and_not_saved(
+    server: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = tmp_path / "agent.json"
+
+    code = agent.main(["--server", server, "--key", "k", "--config", str(config)])
+
+    assert code == 2
+    assert "should look like http://nuc:8000" in capsys.readouterr().err
+    assert not config.exists()
