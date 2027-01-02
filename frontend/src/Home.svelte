@@ -5,6 +5,7 @@
   import { restoreAll } from "./lib/lasso";
   import { movedSummary } from "./lib/trash";
   import { withPerson, type PersonRef } from "./lib/person-filter";
+  import { countingRuns } from "./lib/people";
 
   interface Props {
     feed: ActivityFeed;
@@ -97,6 +98,7 @@
     {hidden}
     onTrashed={hide}
     {people}
+    peopleRuns={countingRuns(feed.activity ?? null)}
     onPeople={choosePeople}
   />
 {:catch error}
