@@ -147,13 +147,9 @@ def in_hours(periods: list[Period], now: dt.datetime) -> bool:
         for period in periods:
             if period.weekday != day.weekday():
                 continue
-            start = dt.datetime.combine(day, dt.time()) + dt.timedelta(
-                minutes=period.start
-            )
+            start = dt.datetime.combine(day, dt.time()) + dt.timedelta(minutes=period.start)
             end_day = day + dt.timedelta(days=1) if period.end <= period.start else day
-            end = dt.datetime.combine(end_day, dt.time()) + dt.timedelta(
-                minutes=period.end
-            )
+            end = dt.datetime.combine(end_day, dt.time()) + dt.timedelta(minutes=period.end)
             if start <= now.replace(tzinfo=None) < end:
                 return True
     return False
@@ -307,13 +303,9 @@ class Agent:
 
     def _nuc(self, path: str, body: Any = None) -> tuple[int, Any]:
         headers = {"Authorization": f"Bearer {self.config['key']}"}
-        status, answer = _http(
-            "POST", f"{self.config['server'].rstrip('/')}{path}", body, headers
-        )
+        status, answer = _http("POST", f"{self.config['server'].rstrip('/')}{path}", body, headers)
         if status == 401:
-            raise Revoked(
-                "The NUC refused this machine's key: it was revoked, or is wrong."
-            )
+            raise Revoked("The NUC refused this machine's key: it was revoked, or is wrong.")
         return status, answer
 
     # Ollama.
@@ -370,10 +362,7 @@ class Agent:
         waits until `GPU_SETTLE_S` after it and goes by the lowest of a few readings.
         While tagging, it checks once every `GPU_CHECK_S`, and reuses the answer
         between."""
-        if (
-            self._gpu_checked_at is not None
-            and self.clock() - self._gpu_checked_at < GPU_CHECK_S
-        ):
+        if self._gpu_checked_at is not None and self.clock() - self._gpu_checked_at < GPU_CHECK_S:
             return self._gpu_busy
         if self._last_photo_at is not None:
             wait = GPU_SETTLE_S - (self.clock() - self._last_photo_at)
@@ -435,9 +424,7 @@ class Agent:
         try:
             self._ensure_model(job["model"])
             started = time.monotonic()
-            code, answer = self._ollama(
-                "/api/generate", job["request"], timeout=OLLAMA_TIMEOUT_S
-            )
+            code, answer = self._ollama("/api/generate", job["request"], timeout=OLLAMA_TIMEOUT_S)
             if code != 200:
                 answer = {"error": f"Ollama answered {code}: {answer}"}
         except Unreachable as e:
