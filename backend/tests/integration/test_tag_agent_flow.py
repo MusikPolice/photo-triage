@@ -104,6 +104,7 @@ def _agent(nuc: Fake, ollama: Fake, **readings: Any) -> Any:
         idle=lambda: readings.get("idle", 3600.0),
         gpu=lambda: readings.get("gpu"),
         log=lines.append,
+        sleep=lambda _s: None,
     )
     made.lines = lines
     return made

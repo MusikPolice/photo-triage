@@ -58,6 +58,15 @@ IDLE_POLL_S = 30.0
 OLLAMA_TIMEOUT_S = 900.0
 """How long one caption may take: seconds on a GPU, a minute or so on a CPU."""
 
+GPU_CHECK_S = 60.0
+"""While it's tagging, how often it checks whether another program is using the GPU."""
+
+GPU_SETTLE_S = 3.0
+"""How long after a photo the GPU's use is still Ollama's own."""
+
+GPU_SAMPLES = 3
+"""Readings a second apart per check; the lowest counts, since a game keeps all high."""
+
 PULL_TIMEOUT_S = 3600.0
 
 REQUEST_TIMEOUT_S = 30.0
@@ -285,9 +294,14 @@ class Agent:
     gpu: Callable[[], GpuReading | None] = read_gpu
     now: Callable[[], dt.datetime] = dt.datetime.now
     log: Callable[[str], None] = lambda line: print(line, flush=True)
+    clock: Callable[[], float] = time.monotonic
+    sleep: Callable[[float], None] = time.sleep
     _last_beat: float = field(default=0.0, repr=False)
     _last_state: tuple[bool, str | None] | None = field(default=None, repr=False)
     _have_model: set[str] = field(default_factory=set[str], repr=False)
+    _last_photo_at: float | None = field(default=None, repr=False)
+    _gpu_checked_at: float | None = field(default=None, repr=False)
+    _gpu_busy: str | None = field(default=None, repr=False)
 
     # The NUC.
 
@@ -341,21 +355,46 @@ class Agent:
         minutes = float(self.config.get("idle_minutes", 30))
         if idle is not None and idle < minutes * 60:
             return "Someone is using the PC"
-        reading = self.gpu()
-        if reading is not None:
-            limit = int(self.config.get("gpu_busy_percent", 30))
-            if (
-                reading.utilization_percent is not None
-                and reading.utilization_percent > limit
-            ):
-                return (
-                    f"Another program is using the GPU ({reading.utilization_percent}%)"
-                )
+        if gpu_busy := self._gpu_in_use():
+            return gpu_busy
         try:
             self._ollama("/api/tags")
         except Unreachable:
             return "Ollama isn't answering"
         return None
+
+    def _gpu_in_use(self) -> str | None:
+        """Why another program seems to be using the GPU, or None.
+
+        Right after a photo the GPU is still busy with Ollama's own work, so a check
+        waits until `GPU_SETTLE_S` after it and goes by the lowest of a few readings.
+        While tagging, it checks once every `GPU_CHECK_S`, and reuses the answer
+        between."""
+        if (
+            self._gpu_checked_at is not None
+            and self.clock() - self._gpu_checked_at < GPU_CHECK_S
+        ):
+            return self._gpu_busy
+        if self._last_photo_at is not None:
+            wait = GPU_SETTLE_S - (self.clock() - self._last_photo_at)
+            if wait > 0:
+                self.sleep(wait)
+        uses: list[int] = []
+        for sample in range(GPU_SAMPLES):
+            if sample:
+                self.sleep(1.0)
+            reading = self.gpu()
+            if reading is None or reading.utilization_percent is None:
+                break
+            uses.append(reading.utilization_percent)
+        limit = int(self.config.get("gpu_busy_percent", 30))
+        self._gpu_busy = (
+            f"Another program is using the GPU ({min(uses)}%)"
+            if uses and min(uses) > limit
+            else None
+        )
+        self._gpu_checked_at = self.clock()
+        return self._gpu_busy
 
     def _heartbeat(self, reason: str | None, *, force: bool = False) -> None:
         state = (reason is None, reason)
@@ -405,6 +444,7 @@ class Agent:
             # The lease runs out and the job goes back to the queue; say why meanwhile.
             self._heartbeat(f"Ollama isn't answering: {e}", force=True)
             return "busy"
+        self._last_photo_at = self.clock()
         self._nuc("/api/agents/result", {"job_id": job["job_id"], "answer": answer})
         self.log(f"Tagged item {job['item_id']} in {time.monotonic() - started:.1f} s")
         return "tagged"

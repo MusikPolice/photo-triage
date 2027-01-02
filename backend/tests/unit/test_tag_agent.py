@@ -46,6 +46,7 @@ def _agent(
         idle=lambda: idle,
         gpu=lambda: gpu,
         now=lambda: now,
+        sleep=lambda _s: None,
     )
     made._ollama = lambda path, body=None, timeout=0: (200, {"models": []})
     return made
@@ -152,3 +153,56 @@ def test_a_quiet_gpu_is_free_whatever_else_draws_with_it() -> None:
     # On Windows, nvidia-smi lists Explorer, browsers and chat apps as GPU processes;
     # only use counts.
     assert _agent(gpu=agent.GpuReading("RTX 3070 Laptop GPU", 8)).busy_reason() is None
+
+
+# --- The GPU right after a photo --------------------------------------------------------
+
+
+class Clock:
+    """A clock that `sleep` moves on, and GPU readings taken from a list in turn."""
+
+    def __init__(self, uses: list[int]) -> None:
+        self.t = 100.0
+        self.slept: list[float] = []
+        self.uses = uses
+        self.read = 0
+
+    def sleep(self, seconds: float) -> None:
+        self.slept.append(seconds)
+        self.t += seconds
+
+    def gpu(self) -> Any:
+        use = self.uses[min(self.read, len(self.uses) - 1)]
+        self.read += 1
+        return agent.GpuReading("RTX 3070 Laptop GPU", use)
+
+
+def _timed(clock: Clock) -> Any:
+    made = _agent()
+    made.gpu, made.clock, made.sleep = clock.gpu, lambda: clock.t, clock.sleep
+    return made
+
+
+def test_ollamas_own_use_right_after_a_photo_doesnt_make_it_busy() -> None:
+    clock = Clock([92, 6, 4])  # Ollama finishing, then the desktop
+    made = _timed(clock)
+    made._last_photo_at = clock.t - 0.5
+
+    assert made.busy_reason() is None
+    assert clock.slept[0] == pytest.approx(agent.GPU_SETTLE_S - 0.5)
+
+
+def test_a_game_keeps_the_gpu_busy_through_every_reading() -> None:
+    made = _timed(Clock([88, 91, 85]))
+    assert made.busy_reason() == "Another program is using the GPU (85%)"
+
+
+def test_while_tagging_it_checks_the_gpu_once_a_minute() -> None:
+    clock = Clock([5])
+    made = _timed(clock)
+    for _photo in range(60):  # two minutes of photos, 2 s each
+        made._last_photo_at = clock.t
+        assert made.busy_reason() is None
+        clock.t += 2.0
+    checks = clock.read // agent.GPU_SAMPLES
+    assert checks == 2
