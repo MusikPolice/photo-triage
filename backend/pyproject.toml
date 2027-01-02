@@ -112,7 +112,7 @@ select = [
 "tests/**" = ["TID251"]
 
 [tool.pyright]
-include = ["src", "tests", "../scripts"]
+include = ["src", "tests", "../scripts", "../tools"]
 pythonVersion = "3.13"
 typeCheckingMode = "basic"  # tests and scripts
 strict = ["src"]
