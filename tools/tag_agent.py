@@ -31,7 +31,6 @@ A 401 from the NUC means the key was revoked: the agent stops, saying so.
 """
 
 import argparse
-import csv
 import ctypes
 import datetime as dt
 import json
@@ -139,13 +138,9 @@ def in_hours(periods: list[Period], now: dt.datetime) -> bool:
         for period in periods:
             if period.weekday != day.weekday():
                 continue
-            start = dt.datetime.combine(day, dt.time()) + dt.timedelta(
-                minutes=period.start
-            )
+            start = dt.datetime.combine(day, dt.time()) + dt.timedelta(minutes=period.start)
             end_day = day + dt.timedelta(days=1) if period.end <= period.start else day
-            end = dt.datetime.combine(end_day, dt.time()) + dt.timedelta(
-                minutes=period.end
-            )
+            end = dt.datetime.combine(end_day, dt.time()) + dt.timedelta(minutes=period.end)
             if start <= now.replace(tzinfo=None) < end:
                 return True
     return False
@@ -211,67 +206,36 @@ class GpuReading:
     """Processes other than Ollama using the GPU for compute."""
 
 
-def _run(*command: str) -> list[str]:
-    return subprocess.run(
-        command, capture_output=True, text=True, timeout=10, check=True
-    ).stdout.splitlines()
-
-
-def _names_by_pid() -> dict[str, str]:
-    """Every process's name by pid, from Windows' `tasklist`; empty elsewhere."""
-    try:
-        rows = _run("tasklist", "/FO", "CSV", "/NH")
-    except (OSError, subprocess.SubprocessError):
-        return {}
-    names: dict[str, str] = {}
-    for row in csv.reader(rows):
-        if len(row) >= 2:
-            names[row[1]] = row[0]
-    return names
-
-
-def other_programs(
-    apps: list[str], names_by_pid: Callable[[], dict[str, str]]
-) -> list[str]:
-    """The programs other than Ollama in `nvidia-smi`'s compute list (`pid, name` lines).
-
-    Windows hides some processes' names ("[Insufficient Permissions]"): those are looked
-    up by pid, and one that still has no name is left out, since GPU use still catches a
-    game."""
-    found: list[str] = []
-    lookup: dict[str, str] | None = None
-    for pid, _, raw in (line.partition(",") for line in apps if line.strip()):
-        name = raw.strip().replace("\\", "/").rsplit("/", 1)[-1]  # a Windows path
-        if not name or name.startswith("["):
-            if lookup is None:
-                lookup = names_by_pid()
-            name = lookup.get(pid.strip(), "")
-        if name and "llama" not in name.lower():
-            found.append(name)
-    return found
-
-
 def read_gpu() -> GpuReading | None:
     """The NVIDIA GPU's name, use and other programs on it, from `nvidia-smi`; None
     without one."""
     try:
-        gpu = _run(
-            "nvidia-smi",
-            "--query-gpu=name,utilization.gpu",
-            "--format=csv,noheader,nounits",
-        )
-        apps = _run(
-            "nvidia-smi",
-            "--query-compute-apps=pid,process_name",
-            "--format=csv,noheader",
-        )
+        gpu = subprocess.run(
+            ["nvidia-smi", "--query-gpu=name,utilization.gpu", "--format=csv,noheader,nounits"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=True,
+        ).stdout.splitlines()
+        apps = subprocess.run(
+            ["nvidia-smi", "--query-compute-apps=process_name", "--format=csv,noheader"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=True,
+        ).stdout.splitlines()
     except (OSError, subprocess.SubprocessError):
         return None
     name, _, use = (gpu[0] if gpu else "").partition(",")
+    others = [
+        Path(p.strip()).name
+        for p in apps
+        if p.strip() and "ollama" not in p.lower() and "llama" not in p.lower()
+    ]
     return GpuReading(
         name=name.strip() or None,
         utilization_percent=int(use) if use.strip().isdigit() else None,
-        other_programs=other_programs(apps, _names_by_pid),
+        other_programs=others,
     )
 
 
@@ -333,13 +297,9 @@ class Agent:
 
     def _nuc(self, path: str, body: Any = None) -> tuple[int, Any]:
         headers = {"Authorization": f"Bearer {self.config['key']}"}
-        status, answer = _http(
-            "POST", f"{self.config['server'].rstrip('/')}{path}", body, headers
-        )
+        status, answer = _http("POST", f"{self.config['server'].rstrip('/')}{path}", body, headers)
         if status == 401:
-            raise Revoked(
-                "The NUC refused this machine's key: it was revoked, or is wrong."
-            )
+            raise Revoked("The NUC refused this machine's key: it was revoked, or is wrong.")
         return status, answer
 
     # Ollama.
@@ -349,10 +309,7 @@ class Agent:
     ) -> tuple[int, Any]:
         method = "GET" if body is None else "POST"
         return _http(
-            method,
-            f"{self.config['ollama_url'].rstrip('/')}{path}",
-            body,
-            timeout=timeout,
+            method, f"{self.config['ollama_url'].rstrip('/')}{path}", body, timeout=timeout
         )
 
     def _ensure_model(self, model: str) -> None:
@@ -386,13 +343,8 @@ class Agent:
             if reading.other_programs:
                 return f"{reading.other_programs[0]} is using the GPU"
             limit = int(self.config.get("gpu_busy_percent", 30))
-            if (
-                reading.utilization_percent is not None
-                and reading.utilization_percent > limit
-            ):
-                return (
-                    f"Another program is using the GPU ({reading.utilization_percent}%)"
-                )
+            if reading.utilization_percent is not None and reading.utilization_percent > limit:
+                return f"Another program is using the GPU ({reading.utilization_percent}%)"
         try:
             self._ollama("/api/tags")
         except Unreachable:
@@ -438,9 +390,7 @@ class Agent:
         try:
             self._ensure_model(job["model"])
             started = time.monotonic()
-            code, answer = self._ollama(
-                "/api/generate", job["request"], timeout=OLLAMA_TIMEOUT_S
-            )
+            code, answer = self._ollama("/api/generate", job["request"], timeout=OLLAMA_TIMEOUT_S)
             if code != 200:
                 answer = {"error": f"Ollama answered {code}: {answer}"}
         except Unreachable as e:
@@ -491,10 +441,7 @@ def main(argv: list[str] | None = None) -> int:
         prog="tag_agent.py", description=(__doc__ or "").split("\n\n")[0]
     )
     parser.add_argument(
-        "command",
-        nargs="?",
-        default="run",
-        choices=["run", "pause", "resume", "status"],
+        "command", nargs="?", default="run", choices=["run", "pause", "resume", "status"]
     )
     parser.add_argument("--server", help="the NUC's address, e.g. http://nuc:8000")
     parser.add_argument("--key", help="this machine's key, from the Activity page")
@@ -515,10 +462,7 @@ def main(argv: list[str] | None = None) -> int:
         print("Paused: no tagging until resume." if config["paused"] else "Resumed.")
         return 0
     if not config["server"] or not config["key"]:
-        print(
-            "First run: give --server and --key (from the NUC's Activity page).",
-            file=sys.stderr,
-        )
+        print("First run: give --server and --key (from the NUC's Activity page).", file=sys.stderr)
         return 2
     try:
         parse_hours(config.get("hours") or "")
