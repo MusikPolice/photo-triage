@@ -62,11 +62,7 @@ def test_a_free_machine_has_no_reason() -> None:
         ({"config": {"hours": "Wed 09:00-17:00"}}, "Within its owner's hours"),
         ({"idle": 60.0}, "Someone is using the PC"),
         (
-            {"gpu": agent.GpuReading("RTX 5060", 5, ["Cyberpunk2077.exe"])},
-            "Cyberpunk2077.exe is using the GPU",
-        ),
-        (
-            {"gpu": agent.GpuReading("RTX 5060", 85, [])},
+            {"gpu": agent.GpuReading("RTX 5060", 85)},
             "Another program is using the GPU (85%)",
         ),
     ],
@@ -77,7 +73,7 @@ def test_each_cause_makes_it_busy(kwargs: dict[str, Any], reason: str) -> None:
 
 def test_the_idle_time_and_gpu_limit_are_configurable() -> None:
     assert _agent(idle=11 * 60, config={"idle_minutes": 10}).busy_reason() is None
-    quiet_gpu = agent.GpuReading("RTX 5060", 40, [])
+    quiet_gpu = agent.GpuReading("RTX 5060", 40)
     assert _agent(gpu=quiet_gpu, config={"gpu_busy_percent": 50}).busy_reason() is None
 
 
@@ -150,3 +146,9 @@ def test_it_imports_only_the_standard_library() -> None:
         elif isinstance(node, ast.ImportFrom) and node.module:
             modules.add(node.module.split(".")[0])
     assert modules and modules <= sys.stdlib_module_names, modules - sys.stdlib_module_names
+
+
+def test_a_quiet_gpu_is_free_whatever_else_draws_with_it() -> None:
+    # On Windows, nvidia-smi lists Explorer, browsers and chat apps as GPU processes;
+    # only use counts.
+    assert _agent(gpu=agent.GpuReading("RTX 3070 Laptop GPU", 8)).busy_reason() is None
