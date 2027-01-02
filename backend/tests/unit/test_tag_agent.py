@@ -150,3 +150,33 @@ def test_it_imports_only_the_standard_library() -> None:
         elif isinstance(node, ast.ImportFrom) and node.module:
             modules.add(node.module.split(".")[0])
     assert modules and modules <= sys.stdlib_module_names, modules - sys.stdlib_module_names
+
+
+# --- Reading nvidia-smi's compute list -------------------------------------------------
+
+
+def test_ollama_is_not_another_program() -> None:
+    apps = [
+        r"1204, C:\Users\me\AppData\Local\Programs\Ollama\ollama.exe",
+        r"1300, C:\Users\me\AppData\Local\Programs\Ollama\lib\ollama\llama-server.exe",
+        r"5120, C:\Games\Cyberpunk 2077\bin\x64\Cyberpunk2077.exe",
+    ]
+    assert agent.other_programs(apps, dict) == ["Cyberpunk2077.exe"]
+
+
+def test_a_hidden_name_is_looked_up_by_pid() -> None:
+    apps = ["1204, [Insufficient Permissions]", "5120, [Insufficient Permissions]"]
+    names = {"1204": "ollama.exe", "5120": "Cyberpunk2077.exe"}
+    assert agent.other_programs(apps, lambda: names) == ["Cyberpunk2077.exe"]
+
+
+def test_a_name_that_cant_be_found_doesnt_block() -> None:
+    looked_up: list[int] = []
+
+    def names() -> dict[str, str]:
+        looked_up.append(1)
+        return {}
+
+    apps = ["1204, [Insufficient Permissions]", "1300, [Insufficient Permissions]"]
+    assert agent.other_programs(apps, names) == []
+    assert looked_up == [1]  # one tasklist call, however many hidden names
