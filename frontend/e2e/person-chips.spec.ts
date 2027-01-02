@@ -18,7 +18,17 @@ async function itemsOf(request: APIRequestContext, name: string): Promise<number
   return ((await items.json()) as { item_ids: number[] }).item_ids.sort();
 }
 
-/** Name a group of one face, and return the person's items. */
+/** Whether the map lights exactly the person's items, as they are now. Recognition
+ * can give them another (a face like theirs elsewhere) after they're named, and the
+ * map reads a chip's items again when it finishes (#254, #292). */
+async function litAreTheirs(page: Page, request: APIRequestContext, name: string) {
+  const theirs = await itemsOf(request, name);
+  const lit = [...(await highlightedIds(page))].sort();
+  return lit.length > 0 && JSON.stringify(lit) === JSON.stringify(theirs);
+}
+
+/** Name a group of one face, and return the person's items once the recognition
+ * that naming queues has finished. */
 async function namePerson(request: APIRequestContext, name: string): Promise<number[]> {
   const page = (await (
     await request.get("/api/faces/clusters?limit=200&faces=1")
@@ -30,6 +40,7 @@ async function namePerson(request: APIRequestContext, name: string): Promise<num
   });
   expect(named.ok()).toBe(true);
   const person = ((await named.json()) as { person_id: number }).person_id;
+  await waitUntilProcessed(request);
   const items = await request.get(`/api/people/items?ids=${String(person)}`);
   return ((await items.json()) as { item_ids: number[] }).item_ids;
 }
@@ -44,7 +55,7 @@ test("choosing a person's chip lights just their items, and removing it lights a
   request,
 }, info) => {
   await waitUntilProcessed(request);
-  const name = `Chip ${info.project.name}`;
+  const name = `Chip ${info.project.name} ${String(info.repeatEachIndex)}`;
   const items = await namePerson(request, name);
   expect(items.length).toBeGreaterThan(0);
   await openMap(page);
@@ -53,16 +64,7 @@ test("choosing a person's chip lights just their items, and removing it lights a
 
   const chip = page.getByRole("button", { name: `Remove ${name}` });
   await expect(chip).toBeVisible();
-  // Recognition may give them another item after naming (a face just like theirs
-  // elsewhere, depending on which group was left to name first), so their items
-  // are read again while waiting (#254).
-  await expect
-    .poll(async () => {
-      const theirs = await itemsOf(request, name);
-      const lit = [...(await highlightedIds(page))].sort();
-      return lit.length > 0 && JSON.stringify(lit) === JSON.stringify(theirs);
-    })
-    .toBe(true);
+  await expect.poll(() => litAreTheirs(page, request, name)).toBe(true);
 
   await chip.click();
   await expect(chip).toBeHidden();
@@ -71,7 +73,7 @@ test("choosing a person's chip lights just their items, and removing it lights a
 
 test("a person in the lightbox opens their chip on the map", async ({ page, request }, info) => {
   await waitUntilProcessed(request);
-  const name = `Lightbox ${info.project.name}`;
+  const name = `Lightbox ${info.project.name} ${String(info.repeatEachIndex)}`;
   const [item] = await namePerson(request, name);
   if (item === undefined) throw new Error("The person has no items");
   await openMap(page);
@@ -84,5 +86,6 @@ test("a person in the lightbox opens their chip on the map", async ({ page, requ
 
   await expect(page.getByRole("dialog")).toBeHidden();
   await expect(page.getByRole("button", { name: `Remove ${name}` })).toBeVisible();
-  await expect.poll(() => highlightedIds(page)).toEqual([item]);
+  await expect.poll(() => litAreTheirs(page, request, name)).toBe(true);
+  expect(await highlightedIds(page)).toContain(item);
 });

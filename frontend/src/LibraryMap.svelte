@@ -122,6 +122,9 @@
     /** The person chips: only the items all of them are in stay lit. */
     people?: readonly PersonRef[];
     onPeople?: (people: PersonRef[]) => void;
+    /** When recognition and clustering last finished (`countingRuns`): the chips'
+     * items are read again when it changes, since either can give a person items. */
+    peopleRuns?: string;
   }
 
   const {
@@ -133,6 +136,7 @@
     onTrashed = () => {},
     people = [],
     onPeople = () => {},
+    peopleRuns = "",
   }: Props = $props();
 
   let container = $state<HTMLDivElement | null>(null);
@@ -376,12 +380,16 @@
     void loadNamed();
   });
 
-  /** The items every chip's person is in, or null with no chips (or while loading). */
+  /** The items every chip's person is in, or null with no chips (or while loading).
+   * Read again when recognition or clustering finishes, keeping the last answer
+   * meanwhile. */
   let personItems = $state.raw<number[] | null>(null);
   let personSeq = 0;
   let personError = $state<string | null>(null);
+  /** What to read the chips' items for: new when the chips change, or the runs. */
+  const personQuery = $derived({ ids: people.map((person) => person.id), runs: peopleRuns });
   $effect(() => {
-    const ids = people.map((person) => person.id);
+    const { ids } = personQuery;
     const seq = ++personSeq;
     personError = null;
     if (ids.length === 0) {
